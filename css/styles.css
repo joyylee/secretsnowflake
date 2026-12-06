@@ -134,6 +134,19 @@ p { margin: 0 0 1em; }
 main { max-width: 720px; margin: 0 auto; padding: 0 16px 48px; outline: none; }
 /* main is focused by script on each route change, not by the user. */
 main:focus-visible { outline: none; }
+/* Column flex so the credit sits at the viewport bottom on short screens and after the content on long ones, never over it. */
+body { display: flex; flex-direction: column; }
+main { width: 100%; }
+/* No plate, like the top bar (T-34). Berky is regular weight, so large text means >= 24px; at that size ink needs 3:1 and is 4.25:1 on the darkest check block. */
+.credit {
+  margin-top: auto;
+  padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
+  font-family: var(--hand);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--ink);
+  text-align: center;
+}
 
 .panel {
   position: relative;
@@ -321,6 +334,7 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
   overflow-wrap: break-word;
   min-width: 0;
 }
+.card-name .pixel-icon, #profile-name .pixel-icon { vertical-align: -0.15em; margin-right: 0.3em; image-rendering: pixelated; }
 .card-sub, .card-notes {
   font-size: 0.95rem;
   color: var(--ink);

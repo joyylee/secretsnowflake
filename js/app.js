@@ -457,10 +457,10 @@ async function myProfile() {
   return sources.resolve(me) ?? sources.auto(me);
 }
 
-// In a room with a list of names, only your own profile shows its edit button. A convenience, not a lock: the rules
-// let anyone with the passcode edit any profile (README "Security model").
+// With a list of names, only your own profile shows its edit button. A convenience, not a lock: the rules let anyone
+// with the passcode edit any profile (README "Security model").
 async function editableHere(id) {
-  if (!inRoom || !roster) return true;
+  if (!roster) return true;
   try {
     return (await myProfile()) === id;
   } catch (err) {
@@ -575,13 +575,17 @@ async function renderEdit(id, newName = '', forMe = false) {
   if (id && !existing) { location.hash = '#/'; return; }
   let mine = forMe;
   if (existing && !mine && roster) {
+    let own;
     try {
-      mine = (await myProfile()) === existing.id;
+      own = await myProfile();
     } catch (err) {
       const msg = handleError(err, 'Could not load profiles. Reload the page to try again.');
       if (msg) showNotice(msg);
       return;
     }
+    // Someone else's edit screen (a typed #/edit/<id>) is hidden like its edit button: the same convenience, not a lock.
+    if (own !== existing.id) { location.hash = own ? `#/p/${encodeURIComponent(own)}` : '#/'; return; }
+    mine = true;
   }
   editing?.pending.forEach((p) => URL.revokeObjectURL(p.preview));
   editing = {

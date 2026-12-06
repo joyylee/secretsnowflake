@@ -87,6 +87,8 @@ await page.waitForTimeout(500);
 assert.equal(await session.isHidden(), true);
 assert.deepEqual(backendCalls(), [], 'no Firebase traffic before the gate');
 step('gate shown, no Firebase SDK or emulator requests before passing it');
+assert.ok(await page.getByText('made with love by egg.tarty <3 2026', { exact: true }).isVisible(), 'footer credit visible on gate');
+step('footer credit visible on the gate');
 await shot('01-gate');
 
 await page.getByLabel('Group passcode').fill('wrong-passcode');
