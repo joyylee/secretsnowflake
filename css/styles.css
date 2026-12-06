@@ -24,7 +24,7 @@
   /* Deep brown drawn from the brick; the photo has no dark colour of its own. */
   --ink: #3a2320;
   --muted: #6b4a40;
-  /* Block colours sampled from inspo/check.jpg (median of each block type). Decoration, plus grey as the button fill; text never sits on the check itself. */
+  /* Block colours sampled from inspo/check.jpg (median of each block type). Decoration, plus grey as the button fill. Ink on the darkest veiled block is 4.25:1, so text on the check itself is large bold (needs 3:1). */
   --grey: #aa9c8f;
   --brick: #a56153;
   --straw: #ceab79;
@@ -95,14 +95,11 @@ p { margin: 0 0 1em; }
   outline-offset: 3px;
 }
 
-/* A full-width cream bar, so the title and Leave never sit on the check. */
+/* No plate (user, T-34): the title, snowflake and session line sit on the check. */
 .top {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
   padding: 8px max(16px, calc((100% - 688px) / 2));
   margin: 0 0 16px;
-  background: var(--card);
-  border-bottom: 1.5px solid var(--ink);
-  box-shadow: var(--bevel);
 }
 .brand {
   display: flex; align-items: center; gap: 6px;
@@ -114,12 +111,13 @@ p { margin: 0 0 1em; }
   white-space: nowrap;
 }
 /* Shown whenever the passcode is remembered, so a skipped gate is not mistaken for an automatic sign-in by someone else.
-   On narrow screens it wraps under the title, still on the cream bar. */
+   On narrow screens it wraps under the title. On the check it is large bold ink (>= 18.66px, 3:1), not small muted text. */
 .session {
   display: flex; align-items: center; gap: 8px;
   margin: 0 0 0 auto;
-  font-size: 0.95rem; color: var(--muted);
+  font-size: 1.1875rem; font-weight: 700; color: var(--ink);
 }
+.session .btn-text { font-size: inherit; }
 /* Ink on the darkest check block is under 4.5:1, so small text outside a card gets a solid cream plate.
    The large list heading needs only 3:1 and sits on the check without one (user, T-25). */
 #list-status, #room-info {
@@ -129,8 +127,9 @@ p { margin: 0 0 1em; }
   border-radius: var(--radius);
   box-shadow: var(--bevel);
 }
-/* 15-cell pixel snowflake: 30px keeps every cell 2 css px so crispEdges draws even stitches. */
-.sparkle { width: 30px; height: 30px; flex: none; }
+/* 15-cell pixel snowflake: 30px keeps every cell 2 css px so crispEdges draws even stitches.
+   Orange on the orange block is about 1:1, so a 1px ink outline (>= 4.25:1 on every block) carries the shape. */
+.sparkle { width: 30px; height: 30px; flex: none; filter: drop-shadow(1px 0 0 var(--ink)) drop-shadow(-1px 0 0 var(--ink)) drop-shadow(0 1px 0 var(--ink)) drop-shadow(0 -1px 0 var(--ink)); }
 
 main { max-width: 720px; margin: 0 auto; padding: 0 16px 48px; outline: none; }
 /* main is focused by script on each route change, not by the user. */
@@ -238,20 +237,22 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
 @media (hover: hover) {
   .btn-primary:hover, .btn-secondary:hover, .btn-ghost:hover, .btn-danger:hover { background: var(--grey-deep); }
 }
+/* Bare text links with no box (user, T-26, T-30). On the check ink reaches only 4.25:1 on the darkest block,
+   so the text is large bold (>= 18.66px) and needs 3:1. Leave takes the session line's size. */
+.btn-text { font-size: 1.25rem; }
 .btn-small { min-height: 44px; padding: 6px 10px; font-size: 0.95rem; }
-/* Back and Cancel are bare text links (user, T-26). They sit on the check, where ink reaches only 4.25:1 on the darkest block,
-   so the text is large bold (>= 18.66px) and needs 3:1. */
-.btn.back {
-  justify-content: flex-start;
-  margin: 8px 0 14px; padding: 10px 2px;
-  font-size: 1.25rem;
+.btn.btn-text {
+  padding: 10px 2px;
+  color: var(--ink);
   background: none; border: 0; box-shadow: none;
 }
-.btn.back::before { content: "\2190" / ""; }
-.btn.back:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+.btn.btn-text:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
 @media (hover: hover) {
-  .btn.back:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
+  .btn.btn-text:hover { text-decoration: underline; text-underline-offset: 4px; }
 }
+.btn.back { justify-content: flex-start; margin: 8px 0 14px; }
+.btn.back::before { content: "\2190" / ""; }
+#list-add::before { content: "+" / ""; }
 .file-btn { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var(--ink); }
 
 .visually-hidden {
@@ -272,7 +273,6 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
 #room-info { margin: 0 0 12px; }
 .muted { color: var(--muted); }
 
-/* Text never sits on the check, so the organizer link is a small grey button. */
 .small-link { margin: 28px 0 0; text-align: center; }
 .me { margin: 4px 0 18px; }
 #me-reveal { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }

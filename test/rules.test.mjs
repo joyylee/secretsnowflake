@@ -83,8 +83,9 @@ test('firestore: right group can delete a profile', async () => {
   assert.equal((await assertSucceeds(profileRef(G).get())).exists, false);
 });
 
-// notes is optional: a profile without it (saved before the field existed) must stay writable.
-for (const [label, overrides] of [['notes present', { notes: 'Size M, no scented candles' }], ['notes at 500 chars', { notes: 'x'.repeat(500) }], ['notes absent', {}]]) {
+// notes and participant are optional: a profile without them (saved before the fields existed) must stay writable.
+for (const [label, overrides] of [['notes present', { notes: 'Size M, no scented candles' }], ['notes at 500 chars', { notes: 'x'.repeat(500) }], ['notes absent', {}],
+  ['participant present', { participant: 'kat' }], ['participant at 40 chars', { participant: 'a'.repeat(40) }]]) {
   test(`firestore: valid profile allowed (${label})`, async () => {
     await assertSucceeds(profileRef(G).set(profile(overrides)));
   });
@@ -100,6 +101,11 @@ const badShapes = {
   'notes too long': { notes: 'x'.repeat(501) },
   'notes not string': { notes: ['wishlist'] },
   'notes null': { notes: null },
+  'participant empty': { participant: '' },
+  'participant too long': { participant: 'a'.repeat(41) },
+  'participant with a path': { participant: '../kat' },
+  'participant not string': { participant: 7 },
+  'participant null': { participant: null },
   'color without #': { color1: '1a2b3c' },
   'color short': { color1: '#abc' },
   'color not hex': { color2: '#gggggg' },

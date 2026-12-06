@@ -311,7 +311,7 @@ test('profile delete: allowed with the room key; the id is not reused and still 
   await assertFails(f.profileRef(newRoom().group, 'p2').delete());
 });
 
-// Same optional notes field as firestore.rules validProfile.
+// Same optional notes and participant fields as firestore.rules validProfile.
 const roomNotes = [
   ['notes present', { notes: 'Size M, no scented candles' }, true],
   ['notes at 500 chars', { notes: 'x'.repeat(500) }, true],
@@ -319,6 +319,10 @@ const roomNotes = [
   ['notes too long', { notes: 'x'.repeat(501) }, false],
   ['notes not string', { notes: ['wishlist'] }, false],
   ['notes null', { notes: null }, false],
+  ['participant present', { participant: 'kat' }, true],
+  ['participant too long', { participant: 'a'.repeat(41) }, false],
+  ['participant with a path', { participant: '../kat' }, false],
+  ['participant not string', { participant: 7 }, false],
 ];
 for (const [label, overrides, allowed] of roomNotes) {
   test(`room profile create and update ${allowed ? 'allowed' : 'denied'} (${label})`, async () => {

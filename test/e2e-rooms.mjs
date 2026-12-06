@@ -1,11 +1,12 @@
 // Rooms in the browser, against `npm run dev`: create, join by link, wrong passcode, "my profile", photos in fixed
-// slots, room organizer and draw, delete, room full, App Check wiring, the group without ?r= unaffected, a closed
-// room, a broken link and the daily cap. It loads firestore-rooms.rules into the emulator itself (rooms live in
+// slots, room organizer and draw, one profile per person and hand links, delete, room full, rules without the meta
+// docs, App Check wiring, the group without ?r= unaffected, a closed room, a broken link and the daily cap. It loads firestore-rooms.rules into the emulator itself (rooms live in
 // (default), like in production) and puts the group's rules back at the end. Re-runnable: it clears the emulator
 // data first. E2E_WIDTH / E2E_HEIGHT change the phone viewport.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { failableWrites } from './e2e-helpers.mjs';
 import { startEnv, startRoomsEnv, keysFor, roomKeysFor } from './rules-env.mjs';
 import { WORDS } from '../js/words.js';
 
@@ -16,6 +17,8 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const VIEWPORT = { width: Number(process.env.E2E_WIDTH || 375), height: Number(process.env.E2E_HEIGHT || 812) };
 const mobile = { viewport: VIEWPORT, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const step = (msg) => console.log(`ok - ${msg}`);
+const DRAW_DONE = 'Draw done. Everyone can now see who they give to.';
+const ROOM_DRAWN = 'The names are saved and the draw is done: everyone sees their match after picking their name.';
 
 const ROOM_PASSCODE = 'snow-cocoa-mitten-sled';
 const ROOM_ORG = 'frosty-owl-maple-cocoa-lantern';
@@ -45,11 +48,12 @@ await asAdmin(async (db) => {
 const browser = await chromium.launch();
 const pageErrors = [];
 const requests = [];
+const dialogs = [];
 async function openPage(context, url) {
   const page = await context.newPage();
   page.on('request', (r) => requests.push(r.url()));
   page.on('pageerror', (e) => pageErrors.push(e.message));
-  page.on('dialog', (d) => d.accept());
+  page.on('dialog', (d) => { dialogs.push(d.message()); return d.accept(); });
   if (url) await page.goto(url);
   return page;
 }
@@ -80,6 +84,7 @@ const galleryDims = (page) => page.$$eval('#gallery img', (imgs) => Promise.all(
 
 // --- Create --------------------------------------------------------------------------------------------------
 const ownerContext = await browser.newContext({ ...mobile, permissions: ['clipboard-read', 'clipboard-write'] });
+await failableWrites(ownerContext, ['writeRoomParticipants', 'writeRoomDraw']);
 const owner = await openPage(ownerContext, `${BASE}?emulator`);
 await owner.getByRole('link', { name: 'Start a new room' }).click();
 await owner.getByRole('heading', { name: 'Start a new room' }).waitFor();
@@ -143,12 +148,21 @@ assert.ok(Math.abs(expireMs - (createdAt + 55 * 86400000)) < 5 * 60000, 'expires
 const closesOn = await dateIn(owner, expireMs);
 assert.equal(await owner.locator('#created-expiry').textContent(), `This room closes on ${closesOn}.`);
 assert.equal(await owner.locator('#created-warning').isHidden(), true);
-const participants = await asAdmin((db) => db.collection('rooms').doc(room.group).collection('meta').doc('participants').get()
-  .then((d) => d.data()));
+assert.equal(await owner.getByRole('button', { name: 'Run the draw' }).isHidden(), true);
+assert.equal(await owner.locator('#created-draw-status').textContent(), ROOM_DRAWN);
+const roomMeta = (keys) => asAdmin(async (db) => {
+  const meta = db.collection('rooms').doc(keys.group).collection('meta');
+  const [p, d] = await Promise.all(['participants', 'draw'].map((n) => meta.doc(n).get()));
+  return { participants: p.data() ?? null, draw: d.data() ?? null };
+});
+let { participants, draw: firstDraw } = await roomMeta(room);
 assert.deepEqual(Object.values(participants.people), ['Ann', 'Bo', 'Cy']);
 assert.deepEqual(participants.profiles, {});
 const idOf = Object.fromEntries(Object.entries(participants.people).map(([id, n]) => [n, id]));
-step('Start the room creates it (55 days) with the trimmed, de-duplicated names Ann, Bo, Cy, and shows link, passcode, organizer\'s code, closing date and "cannot be recovered" once');
+assert.equal(firstDraw.participantsRev, participants.rev);
+assert.deepEqual(Object.keys(firstDraw.assignments).sort(), Object.values(idOf).sort());
+assert.ok(Object.entries(firstDraw.assignments).every(([giver, receiver]) => giver !== receiver));
+step('Start the room creates it (55 days) with the trimmed, de-duplicated names Ann, Bo, Cy, runs the first draw right away, and shows link, passcode, organizer\'s code, closing date and "cannot be recovered" once');
 
 await owner.getByRole('button', { name: 'Copy the room link' }).click();
 await owner.getByRole('button', { name: 'Copy the room link' }).getByText('Copied').waitFor();
@@ -206,11 +220,12 @@ assert.equal(await sessionText(ann), 'Signed in to the room · Leave');
 assert.equal(await ann.locator('#room-info').textContent(), `${ROOM_NAME}. This room closes on ${closesOn}.`);
 assert.equal(await ann.locator('#list-add').isHidden(), true);
 assert.equal(await ann.locator('#me-edit').textContent(), 'Add my profile');
-assert.equal(await ann.locator('#me-reveal').textContent(), 'Draw not started yet.');
+assert.equal(await ann.locator('#me-reveal').textContent(),
+  `Your Secret Snowflake is ${participants.people[firstDraw.assignments[idOf.Ann]]}. They haven't made a profile yet.`);
 assert.deepEqual(await ann.evaluate((k) => JSON.parse(sessionStorage.getItem(k)), `snowflake.keys.room.${r}`), room);
 await noOverflow(ann, 'the room list');
 await shot(ann, '05-list-empty');
-step('the right passcode (spaces trimmed) opens the name step with the owner\'s names; "That\'s me" remembers Ann in localStorage; the list shows the closing date and only "Add my profile"');
+step('the right passcode (spaces trimmed) opens the name step with the owner\'s names; "That\'s me" remembers Ann in localStorage; the list shows the closing date, only "Add my profile", and her match from the first draw');
 
 const wide = await makeImage(annContext, 800, 600);
 const tall = await makeImage(annContext, 600, 800);
@@ -297,36 +312,157 @@ await owner.getByRole('heading', { name: 'Organizer' }).waitFor();
 await owner.waitForFunction(() => document.querySelectorAll('#org-people input').length === 3);
 assert.deepEqual(await owner.$$eval('#org-people input', (i) => i.map((n) => n.value)), ['Ann', 'Bo', 'Cy']);
 assert.deepEqual(await owner.$$eval('#org-people .hint', (h) => h.map((n) => n.textContent)), ['Has a profile', 'Has a profile', 'No profile yet']);
-// The rows now link Ann and Bo to their profiles, so the list is saved before the draw, as in the group.
+// Ann's and Bo's rows now show their profiles, but only names count as a change, so the first draw stays current.
+assert.equal(await owner.locator('#org-draw-status').textContent(), 'Draw done for 3 people.');
+assert.equal(await owner.locator('#org-save').textContent(), 'Save list and re-draw');
 await owner.getByLabel('Organizer code').fill(ROOM_PASSCODE);
-await owner.getByRole('button', { name: 'Save participants' }).click();
-await owner.locator('#org-error').getByText('That organizer code did not work. Use the organizer\'s code chosen when this room was started.').waitFor();
+await owner.getByRole('button', { name: 'Re-draw', exact: true }).click();
+await owner.locator('#draw-error').getByText('That organizer code did not work. Use the organizer\'s code chosen when this room was started.').waitFor();
+assert.match(dialogs.at(-1), /replaces everyone's match/);
+assert.deepEqual((await roomMeta(room)).draw, firstDraw);
+await owner.getByLabel('Add a person').fill('Di');
+await owner.getByRole('button', { name: 'Add', exact: true }).click();
 await owner.getByLabel('Organizer code').fill(ROOM_ORG);
-await owner.getByRole('button', { name: 'Save participants' }).click();
+await owner.getByRole('button', { name: 'Save list and re-draw' }).click();
 await owner.locator('#org-status').getByText('Saved.', { exact: true }).waitFor();
-await owner.getByRole('button', { name: 'Start draw' }).click();
-await owner.locator('#draw-status').getByText('Draw done. Everyone can now see who they give to.').waitFor();
+await owner.locator('#draw-status').getByText(DRAW_DONE, { exact: true }).waitFor();
+assert.equal(dialogs.at(-1), 'Changing the list re-draws everyone\'s match. Continue?');
 await noOverflow(owner, 'the room organizer screen');
 await shot(owner, '09-organizer');
-const draw = await asAdmin((db) => db.collection('rooms').doc(room.group).collection('meta').doc('draw').get().then((d) => d.data()));
-assert.deepEqual(Object.keys(draw.assignments).sort(), Object.values(idOf).sort());
+let draw;
+({ participants, draw } = await roomMeta(room));
+assert.equal(participants.rev, 2);
+assert.deepEqual(Object.values(participants.people).sort(), ['Ann', 'Bo', 'Cy', 'Di']);
+assert.deepEqual(participants.profiles, { [idOf.Ann]: 'p1', [idOf.Bo]: 'p2' });
+assert.equal(draw.participantsRev, 2);
+assert.deepEqual(Object.keys(draw.assignments).sort(), Object.keys(participants.people).sort());
 assert.ok(Object.entries(draw.assignments).every(([giver, receiver]) => giver !== receiver));
-step('the room organizer screen lists the owner\'s names; a wrong code gets the room message; the owner\'s code runs the draw');
+step('the room organizer screen lists the owner\'s names with the first draw current; a wrong code gets the room message; adding Di and saving with the owner\'s code warns, saves and re-draws');
 
 await ann.getByRole('link', { name: 'Back to everyone' }).click();
 await ann.reload();
 await ann.getByRole('heading', { name: 'Hi, Ann', exact: true }).waitFor();
 const receiver = participants.people[draw.assignments[idOf.Ann]];
-await ann.locator('#me-reveal').getByText(`You are the Secret Snowflake for ${receiver}`).waitFor();
+await ann.locator('#me-reveal').getByText(`Your Secret Snowflake is ${receiver}`).waitFor();
 await shot(ann, '10-reveal');
 step(`Ann sees exactly her stored match (${receiver})`);
+
+// --- One profile per person, and hand links ------------------------------------------------------------------
+const shot32 = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/link-32-rooms-${name}.png`, fullPage: true });
+// Room profile ids come from the room's counter, so a profile is tied to its person by its participant tag.
+const cyContext = await browser.newContext(mobile);
+const cy = await openPage(cyContext, link);
+await enterRoom(cy);
+await pickName(cy, 'Cy');
+await cy.getByRole('link', { name: 'Add my profile' }).click();
+await cy.getByRole('heading', { name: 'Add profile' }).waitFor();
+assert.equal(await cy.getByLabel('Name', { exact: true }).inputValue(), 'Cy');
+await cy.getByLabel('Name', { exact: true }).fill('Cyrus');
+await cy.getByRole('button', { name: 'Save profile' }).click();
+await cy.getByRole('heading', { name: 'Cyrus', exact: true }).waitFor();
+assert.equal(await cy.evaluate(() => location.hash), '#/p/p3');
+assert.equal((await roomProfile('p3')).participant, idOf.Cy);
+await cy.evaluate(() => { location.hash = '#/new/me'; });
+await cy.getByRole('heading', { name: 'Edit Cyrus', exact: true }).waitFor();
+await cy.getByRole('button', { name: 'Save profile' }).click();
+await cy.getByRole('heading', { name: 'Cyrus', exact: true }).waitFor();
+const roomN = () => asAdmin((db) => db.collection('rooms').doc(room.group).get().then((d) => d.data().n));
+assert.equal(await roomN(), 3, 'still 3 profiles: adding again opened Cyrus');
+await cy.getByRole('link', { name: 'Back to everyone' }).click();
+await cy.waitForFunction(() => document.getElementById('me-edit').textContent === 'Edit my profile');
+assert.equal(await cy.locator('#me-edit').getAttribute('href'), '#/edit/p3');
+await shot32(cy, 'own-profile');
+const pidOf = (name) => Object.keys(participants.people).find((id) => participants.people[id] === name);
+const giverOf = (pid) => participants.people[Object.keys(draw.assignments).find((g) => draw.assignments[g] === pid)];
+async function revealAs(name) {
+  const context = await browser.newContext(mobile);
+  const page = await openPage(context, link);
+  await enterRoom(page);
+  await pickName(page, name);
+  const reveal = page.locator('#me-reveal');
+  const result = [await reveal.textContent(), (await reveal.locator('a').count()) ? await reveal.locator('a').getAttribute('href') : null];
+  return { result, page, close: () => context.close() };
+}
+let seen = await revealAs(giverOf(idOf.Cy));
+assert.deepEqual(seen.result, ['Your Secret Snowflake is Cy', '#/p/p3']);
+await seen.close();
+step('Cy saves "Cyrus" through "Add my profile" (tagged with Cy\'s id): adding again opens the same profile (counter still 3), and Cy\'s giver links to it although the names differ');
+
+// A profile nobody is tagged with, as made before the list existed (p4, so the counter moves to 4).
+await asAdmin(async (db) => {
+  const roomRef = db.collection('rooms').doc(room.group);
+  await roomRef.collection('profiles').doc('p4').set({
+    name: 'Snow Elf', allergies: '', color1: '#c56b3d', color2: '#ceab79', photos: [], updatedAt: new Date(), expireAt: roomDoc.expireAt,
+  });
+  await roomRef.update({ n: 4 });
+});
+await owner.evaluate(() => { location.hash = '#/'; });
+await owner.evaluate(() => { location.hash = '#/organizer'; });
+const roomPick = async (name) => {
+  const i = await owner.$$eval('#org-people input', (inputs, n) => inputs.findIndex((x) => x.value === n), name);
+  return owner.locator('#org-people select').nth(i);
+};
+// "Snow Elf" is nobody's yet, so it is offered as a new row; removing it leaves the list unchanged.
+const dropSnowElfRow = async () => {
+  await owner.waitForFunction(() => document.querySelectorAll('#org-people select').length === 5);
+  const i = await owner.$$eval('#org-people input', (inputs) => inputs.findIndex((x) => x.value === 'Snow Elf'));
+  await owner.locator('#org-people li').nth(i).getByRole('button', { name: /^Remove person/ }).click();
+};
+await dropSnowElfRow();
+assert.equal(await (await roomPick('Cy')).locator('option').first().textContent(), 'Auto: Cyrus');
+// Ann's, Bo's and Cy's profiles carry their tags, so Di is offered only the untagged one.
+assert.deepEqual(await (await roomPick('Di')).locator('option').allTextContents(), ['Auto: no profile yet', 'Snow Elf', 'None (show no profile)']);
+await (await roomPick('Di')).selectOption({ label: 'Snow Elf' });
+await (await roomPick('Cy')).selectOption('none');
+await owner.getByLabel('Organizer code').fill(ROOM_ORG);
+const metaBefore32 = await roomMeta(room);
+await owner.getByRole('button', { name: 'Save profile links' }).click();
+await owner.locator('#org-status').getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+const roomLinks = () => asAdmin((db) => db.collection('rooms').doc(room.group).collection('meta').doc('links').get().then((d) => d.data()));
+const savedLinks = await roomLinks();
+assert.deepEqual(savedLinks.links, { [pidOf('Di')]: 'p4', [idOf.Cy]: 'none' });
+assert.equal(savedLinks.expireAt.toMillis(), expireMs);
+assert.deepEqual(await roomMeta(room), metaBefore32, 'the list and the draw are untouched');
+await noOverflow(owner, 'the room organizer screen with profile links');
+await shot32(owner, 'organizer');
+seen = await revealAs(giverOf(pidOf('Di')));
+assert.deepEqual(seen.result, ['Your Secret Snowflake is Di', '#/p/p4']);
+await seen.close();
+seen = await revealAs(giverOf(idOf.Cy));
+assert.deepEqual(seen.result, ['Your Secret Snowflake is Cy. They haven\'t made a profile yet.', null]);
+await shot32(seen.page, 'none');
+await seen.close();
+step('the room organizer is offered only untagged profiles for Di, hand-links Di to "Snow Elf" and sets Cy to None (meta/links with the room\'s expireAt, list and draw untouched): Di\'s giver links to it, Cy\'s giver sees no profile, and both keep their match');
+
+// A hand link to someone else's profile can still exist (saved before this check, or written directly). It is
+// ignored: Di gets "Add my profile", and the organizer sees Di as "Auto" with a note until a links save drops it.
+await asAdmin((db) => db.collection('rooms').doc(room.group).collection('meta').doc('links').update({ links: { [pidOf('Di')]: 'p2', [idOf.Cy]: 'none' } }));
+seen = await revealAs('Di');
+assert.deepEqual([await seen.page.locator('#me-edit').textContent(), await seen.page.locator('#me-edit').getAttribute('href')], ['Add my profile', '#/new/me']);
+await seen.close();
+seen = await revealAs(giverOf(pidOf('Di')));
+assert.deepEqual(seen.result, ['Your Secret Snowflake is Di. They haven\'t made a profile yet.', null]);
+await seen.close();
+await owner.evaluate(() => { location.hash = '#/'; });
+await owner.evaluate(() => { location.hash = '#/organizer'; });
+await dropSnowElfRow();
+assert.equal(await (await roomPick('Di')).inputValue(), '');
+assert.equal(await owner.locator('#org-people li').nth(await owner.$$eval('#org-people input', (inputs) => inputs.findIndex((x) => x.value === 'Di'))).locator('.hint').textContent(),
+  'No profile yet. The old link to "Bo" is ignored: that profile is someone else\'s.');
+assert.equal(await owner.locator('#org-links-save').isHidden(), false);
+await (await roomPick('Cy')).selectOption('');
+await owner.getByLabel('Organizer code').fill(ROOM_ORG);
+await owner.getByRole('button', { name: 'Save profile links' }).click();
+await owner.locator('#org-status').getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+assert.deepEqual((await roomLinks()).links, {});
+step('a stored hand link from Di to Bo\'s profile is ignored (Di gets "Add my profile", her giver sees no profile) and shows as Auto with a note; with Cy back to Auto, saving drops it and saves empty links');
 
 // --- Delete --------------------------------------------------------------------------------------------------
 await bo.getByRole('link', { name: 'Edit my profile' }).click();
 await bo.getByRole('heading', { name: 'Edit Bo' }).waitFor();
 await bo.getByRole('button', { name: 'Delete profile' }).click();
 await bo.getByRole('heading', { name: 'Everyone' }).waitFor();
-await bo.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+await bo.waitForFunction(() => document.querySelectorAll('.card').length === 3);
 assert.equal(await roomProfile('p2'), null);
 assert.deepEqual(await asAdmin((_, st) => st.ref(slots('p2', 0)[0]).getMetadata().then(() => 'kept', (e) => e.code)), 'storage/object-not-found');
 await bo.waitForFunction(() => document.getElementById('me-edit').textContent === 'Add my profile');
@@ -337,8 +473,37 @@ await bo.getByRole('link', { name: 'Add my profile' }).click();
 await bo.getByRole('button', { name: 'Save profile' }).click();
 await bo.locator('#edit-error').getByText('This room already has 20 profiles, the most a room can hold (deleted ones still count).').waitFor();
 await shot(bo, '11-room-full');
-await asAdmin((db) => db.collection('rooms').doc(room.group).update({ n: 2 }));
+await asAdmin((db) => db.collection('rooms').doc(room.group).update({ n: 4 }));
 step('a room at 20 profiles says so instead of a rules error');
+
+// Rooms rules without the meta docs deny those reads; the room and its profiles decide the passcode, so the room must
+// still open (the rooms side of the T-31 hotfix, js/app.js roomStore).
+const roomsWithoutMeta = (src) => {
+  const re = /\n *match \/meta\/(participants|draw|links) \{[^}]*\}/g;
+  assert.equal(src.match(re)?.length, 3, 'all three room meta rules found');
+  return src.replace(re, '');
+};
+await loadRules(() => startRoomsEnv({ legacyPhotos: legacy.photos, editFirestoreRules: roomsWithoutMeta }));
+try {
+  assert.equal(await ann.evaluate(async (k) => (await import('./js/backend.js')).readRoomParticipants(k).then(() => 'read', (e) => e.code),
+    { group: room.group }), 'permission-denied', 'these rules deny the room\'s participants doc');
+  await ann.goto(link);
+  await ann.getByRole('button', { name: 'Leave' }).click();
+  await enterRoom(ann);
+  await ann.getByRole('heading', { name: 'Everyone' }).waitFor();
+  await ann.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+  assert.equal(await ann.locator('#view-who').isHidden(), true);
+  assert.equal(await ann.locator('#me-panel').isHidden(), true);
+  await shot32(ann, 'no-meta-rules');
+  await ann.getByRole('button', { name: 'Leave' }).click();
+  await enterRoom(ann, `${ROOM_PASSCODE}-wrong`);
+  await ann.locator('#gate-error').getByText('That passcode did not work for this room.').waitFor();
+  await enterRoom(ann);
+  await ann.getByRole('heading', { name: 'Everyone' }).waitFor();
+} finally {
+  await loadRules(roomsRules);
+}
+step('with rooms rules that have no participant, draw or links rules, the right room passcode still opens the room (no name step); a wrong one is still refused');
 
 // --- App Check, behind its config flag ------------------------------------------------------------------------
 assert.deepEqual(appCheckCalls(), [], 'App Check is off by default: no App Check or reCAPTCHA request');
@@ -414,6 +579,46 @@ try {
 } finally {
   await loadRules(roomsRules);
 }
+
+// The list write and then the draw write fail once each (simulated lost connection); "Run the draw" retries what is
+// missing, with the same people.
+await owner.evaluate(() => { globalThis.failWrites = { writeRoomParticipants: 1, writeRoomDraw: 1 }; });
+await submitCreate();
+await owner.getByRole('heading', { name: 'Your room is ready' }).waitFor();
+const retryRoom = roomKeysFor(new URL(await owner.locator('#s-link').inputValue()).searchParams.get('r'),
+  await owner.locator('#s-passcode').inputValue());
+const createdWarning = owner.locator('#created-warning');
+const runDraw = owner.getByRole('button', { name: 'Run the draw' });
+assert.equal(await createdWarning.textContent(), 'The room was started, but the list of names was not saved and the draw did '
+  + 'not run. Tap "Run the draw" to try again.');
+assert.equal(await runDraw.isVisible(), true);
+assert.deepEqual(await roomMeta(retryRoom), { participants: null, draw: null });
+await noOverflow(owner, 'the room-ready screen with a failed draw');
+await shot(owner, '16-created-list-failed');
+await runDraw.click();
+await owner.locator('#created-draw-status').getByText('Still not done. Check your connection and try again.').waitFor();
+assert.equal(await createdWarning.textContent(), 'The room was started and the names were saved, but the draw did not run, '
+  + 'so nobody sees a match yet. Tap "Run the draw" to try again.');
+const retried = await roomMeta(retryRoom);
+assert.deepEqual(Object.values(retried.participants.people).sort(), ['Ann', 'Bo']);
+assert.equal(retried.draw, null);
+await shot(owner, '17-created-draw-failed');
+await runDraw.click();
+await owner.locator('#created-draw-status').getByText(ROOM_DRAWN).waitFor();
+assert.equal(await createdWarning.isHidden(), true);
+assert.equal(await runDraw.isHidden(), true);
+const done = await roomMeta(retryRoom);
+assert.deepEqual(done.participants, retried.participants, 'the retry did not write the list again');
+assert.equal(done.draw.participantsRev, done.participants.rev);
+assert.deepEqual(Object.keys(done.draw.assignments).sort(), Object.keys(done.participants.people).sort());
+await shot(owner, '18-created-retried');
+step('if saving the names or the first draw fails, the room-ready screen says which and offers "Run the draw", which saves what is missing (the list once, then the draw)');
+
+// The ready screen keeps the #/create address, so a hash change (not a reload of the same URL) goes back to the form.
+await owner.evaluate(() => { location.hash = '#/'; });
+await owner.evaluate(() => { location.hash = '#/create'; });
+await owner.getByRole('heading', { name: 'Start a new room' }).waitFor();
+await owner.locator('#c-people').fill('Ann\nBo');
 
 // --- Daily cap, closed room, broken link ----------------------------------------------------------------------
 await asAdmin(async (db) => {

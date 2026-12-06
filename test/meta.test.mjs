@@ -263,6 +263,94 @@ for (const t of targets) describe(t.name, () => {
     await assertFails(write('draw', draw(['p0', 'p1', 'p2']), 1));
   });
 
+  // Hand links (meta/links): organizer-only like the list, but a doc of their own so they leave the draw alone.
+  const links = (over = {}) => ({ links: { p0: 'oddProf', p1: 'none' }, updatedAt: now(), ...t.extra(), ...over });
+
+  test('organizer: creates and updates links, members read them, and the draw stays current', async () => {
+    const p = await setup({ withDraw: true });
+    await assertSucceeds(write('links', links(), 1));
+    await assertSucceeds(write('links', links({ links: {} }), 2));
+    await assertSucceeds(write('links', links({ links: Object.fromEntries(ids({ people: people(30) }).map((id) => [id, 'none'])) }), 3));
+    const snap = await assertSucceeds(metaRef('links').get());
+    assert.equal(snap.data().rev, 3);
+    // A re-draw for list rev 1 is still accepted: links writes never move the list's rev.
+    await assertSucceeds(write('draw', draw(ids(p)), 2));
+  });
+
+  test('wrong group key: cannot read or write links', async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await c.firestore().collection(t.collection).doc(WRONG_G).collection('meta').doc('links').set(signed('links', links(), 1));
+    });
+    await assertFails(metaRef('links', WRONG_G).get());
+    await assertFails(write('links', links(), 2, ORG, WRONG_G));
+  });
+
+  // Each proof names its doc, so a proof a member can read on one doc never signs another doc at the same rev.
+  const linksAttacks = {
+    'no rev or proof': async () => metaRef('links').set(links()),
+    'rev bumped, no proof': async () => metaRef('links').set({ ...links(), rev: 2 }),
+    'replays the current links proof at rev + 1': async () => {
+      const cur = (await metaRef('links').get()).data();
+      return metaRef('links').set({ ...links({ links: {} }), rev: cur.rev + 1, proof: cur.proof });
+    },
+    'proof made with a wrong organizer code': async () => write('links', links(), 2, t.orgFor('guess')),
+    'proof made with the group key G': async () => write('links', links(), 2, G),
+    'reuses the participants proof for the same rev': async () => {
+      const pr = (await metaRef('participants').get()).data();
+      return metaRef('links').set({ ...links(), rev: pr.rev, proof: pr.proof });
+    },
+    'reuses the draw proof for the same rev': async () => {
+      const d = (await metaRef('draw').get()).data();
+      return metaRef('links').set({ ...links(), rev: d.rev, proof: d.proof });
+    },
+    'delete links': async () => metaRef('links').delete(),
+  };
+
+  for (const [label, attack] of Object.entries(linksAttacks)) {
+    test(`member denied: links write, ${label}`, async () => {
+      const p = await setup({ withDraw: true });
+      await assertSucceeds(write('participants', p, 2));
+      await assertSucceeds(write('draw', draw(ids(p), { participantsRev: 2 }), 2));
+      await assertSucceeds(write('links', links(), 1));
+      await assertFails(attack());
+    });
+  }
+
+  test('member denied: a links proof does not sign the participants or the draw at its rev', async () => {
+    const p = await setup({ withDraw: true });
+    await assertSucceeds(write('links', links(), 1));
+    await assertSucceeds(write('links', links(), 2));
+    const l = (await metaRef('links').get()).data();
+    await assertFails(metaRef('participants').set({ ...participants({ people: people(2) }), rev: l.rev, proof: l.proof }));
+    await assertFails(metaRef('draw').set({ ...draw(ids(p)), rev: l.rev, proof: l.proof }));
+    await assertSucceeds(write('participants', participants({ people: people(2), profiles: {} }), 2));
+  });
+
+  test('organizer denied: delete links', async () => {
+    await setup();
+    await assertSucceeds(write('links', links(), 1));
+    await assertFails(metaRef('links').delete());
+  });
+
+  const badLinks = {
+    'links not a map': { links: ['oddProf'] },
+    'links missing': { links: undefined },
+    '31 links': { links: Object.fromEntries(ids({ people: people(31) }).map((id) => [id, 'none'])) },
+    'bad participant id': { links: { 'p 0': 'oddProf' } },
+    'bad profile id': { links: { p0: '../x' } },
+    'empty profile id': { links: { p0: '' } },
+    'extra top-level field': { note: 'x' },
+    'client updatedAt': { updatedAt: firebase.firestore.Timestamp.fromDate(new Date(2000, 0, 1)) },
+  };
+
+  for (const [label, over] of Object.entries(badLinks)) {
+    test(`organizer denied: bad links (${label})`, async () => {
+      const data = links(over);
+      for (const [k, v] of Object.entries(over)) if (v === undefined) delete data[k];
+      await assertFails(write('links', data, 1));
+    });
+  }
+
   test('organizer denied: meta docs other than participants and draw', async () => {
     await assertFails(write('settings', { x: 1 }, 1));
     await assertFails(metaRef('settings').get());
@@ -286,7 +374,7 @@ describe('room only', () => {
   const participants = (expireAt, over = {}) => ({ people, profiles: {}, updatedAt: now(), expireAt, ...over });
   const write = (g, doc, data, rev, org = ORG) => f.metaRef(g, doc).set({ ...data, rev, proof: proofFor(doc, rev, org) });
 
-  test('participants and draw must carry the room\'s expireAt', async () => {
+  test('participants, draw and links must carry the room\'s expireAt', async () => {
     const expireAt = inDays(55);
     await f.createRoomBatch(room, { org: ORG, expireAt });
     await assertFails(write(room.group, 'participants', participants(inDays(54)), 1));
@@ -298,6 +386,10 @@ describe('room only', () => {
     await assertFails(write(room.group, 'draw', { ...d, expireAt: inDays(54) }, 1));
     await assertFails(write(room.group, 'draw', d, 1));
     await assertSucceeds(write(room.group, 'draw', { ...d, expireAt }, 1));
+    const l = { links: { p0: 'p1' }, updatedAt: now() };
+    await assertFails(write(room.group, 'links', { ...l, expireAt: inDays(54) }, 1));
+    await assertFails(write(room.group, 'links', l, 1));
+    await assertSucceeds(write(room.group, 'links', { ...l, expireAt }, 1));
   });
 
   test('the same organizer code is a different ORG in another room', async () => {
@@ -310,14 +402,18 @@ describe('room only', () => {
     await assertSucceeds(write(other.group, 'participants', participants(expireAt), 1, roomOrganizerKey(other.r, CODE)));
   });
 
-  test('expired room: participants and draw can be neither read nor written', async () => {
+  test('expired room: participants, draw and links can be neither read nor written', async () => {
     const expireAt = inDays(-1);
     await seedRoomDirect(env, room, expireAt);
     await env.withSecurityRulesDisabled(async (c) => c.firestore().doc(f.metaRef(room.group, 'organizer').path)
       .set({ org: ORG, expireAt }));
     await env.withSecurityRulesDisabled(async (c) => c.firestore().doc(f.metaRef(room.group, 'participants').path)
       .set({ ...participants(expireAt), updatedAt: firebase.firestore.Timestamp.now(), rev: 1, proof: proofFor('participants', 1, ORG) }));
+    await env.withSecurityRulesDisabled(async (c) => c.firestore().doc(f.metaRef(room.group, 'links').path)
+      .set({ links: {}, expireAt, updatedAt: firebase.firestore.Timestamp.now(), rev: 1, proof: proofFor('links', 1, ORG) }));
     await assertFails(f.metaRef(room.group, 'participants').get());
     await assertFails(write(room.group, 'participants', participants(expireAt), 2));
+    await assertFails(f.metaRef(room.group, 'links').get());
+    await assertFails(write(room.group, 'links', { links: {}, updatedAt: now(), expireAt }, 2));
   });
 });

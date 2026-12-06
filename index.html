@@ -16,7 +16,7 @@
     <h1 class="brand"><svg class="sparkle" viewBox="0 0 15 15" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><path fill="#c56b3d" d="M6 0h3v1h-3zM1 1h2v1h-2zM7 1h1v1h-1zM12 1h2v1h-2zM1 2h3v1h-3zM5 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM11 2h3v1h-3zM2 3h2v1h-2zM6 3h3v1h-3zM11 3h2v1h-2zM7 4h1v1h-1zM2 5h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM0 6h1v1h-1zM3 6h1v1h-1zM6 6h3v1h-3zM11 6h1v1h-1zM14 6h1v1h-1zM0 7h7v1h-7zM8 7h7v1h-7zM0 8h1v1h-1zM3 8h1v1h-1zM6 8h3v1h-3zM11 8h1v1h-1zM14 8h1v1h-1zM2 9h1v1h-1zM5 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM7 10h1v1h-1zM2 11h2v1h-2zM6 11h3v1h-3zM11 11h2v1h-2zM1 12h3v1h-3zM5 12h1v1h-1zM7 12h1v1h-1zM9 12h1v1h-1zM11 12h3v1h-3zM1 13h2v1h-2zM7 13h1v1h-1zM12 13h2v1h-2zM6 14h3v1h-3z"/></svg>Secret Snowflake</h1>
     <p id="session" class="session" hidden>
       <span id="session-label">Signed in to the group</span><span aria-hidden="true">·</span>
-      <button type="button" id="leave" class="btn btn-ghost btn-small">Leave</button>
+      <button type="button" id="leave" class="btn btn-text btn-small">Leave</button>
     </p>
   </header>
 
@@ -35,7 +35,7 @@
     </section>
 
     <section id="view-create" hidden aria-labelledby="create-title">
-      <a href="#/" class="btn btn-ghost back">Back</a>
+      <a href="#/" class="btn btn-text back">Back</a>
       <form id="create-form" class="panel" novalidate>
         <h2 id="create-title">Start a new room</h2>
         <p class="muted intro">A room is a gift exchange of its own, with its own link and passcode. It closes 55 days after you start it, and everything in it is deleted.</p>
@@ -93,7 +93,7 @@
         <p id="who-error" class="msg msg-error" role="alert" hidden></p>
         <button id="who-submit" type="submit" class="btn btn-primary btn-block">Continue</button>
       </form>
-      <p class="small-link"><a href="#/organizer" class="btn btn-ghost btn-small">Organizer</a></p>
+      <p class="small-link"><a href="#/organizer" class="btn btn-text">Organizer</a></p>
     </section>
 
     <section id="view-list" hidden aria-labelledby="list-title">
@@ -105,15 +105,15 @@
       </section>
       <div class="row-between">
         <h2 id="list-title">Everyone</h2>
-        <a id="list-add" href="#/new" class="btn btn-primary">Add profile</a>
+        <a id="list-add" href="#/new" class="btn btn-text">Add profile</a>
       </div>
       <p id="list-status" class="msg" role="status"></p>
       <ul id="cards" class="cards"></ul>
-      <p class="small-link"><a href="#/organizer" class="btn btn-ghost btn-small">Organizer</a></p>
+      <p class="small-link"><a href="#/organizer" class="btn btn-text">Organizer</a></p>
     </section>
 
     <section id="view-organizer" hidden aria-labelledby="org-title">
-      <a href="#/" class="btn btn-ghost back">Back to everyone</a>
+      <a href="#/" class="btn btn-text back">Back to everyone</a>
       <form id="org-form" class="panel" novalidate>
         <h2 id="org-title">Organizer</h2>
         <p class="muted intro">Only the organizer code can save the list or run the draw.</p>
@@ -142,7 +142,7 @@
     </section>
 
     <section id="view-profile" hidden aria-labelledby="profile-name">
-      <a href="#/" class="btn btn-ghost back">Back to everyone</a>
+      <a href="#/" class="btn btn-text back">Back to everyone</a>
       <article class="panel">
         <h2 id="profile-name"></h2>
         <dl class="facts">
@@ -161,7 +161,7 @@
     </section>
 
     <section id="view-edit" hidden aria-labelledby="edit-title">
-      <a id="edit-cancel" href="#/" class="btn btn-ghost back">Cancel</a>
+      <a id="edit-cancel" href="#/" class="btn btn-text back">Cancel</a>
       <form id="edit-form" class="panel" novalidate>
         <h2 id="edit-title">Add profile</h2>
         <p id="edit-intro" class="muted intro">Help your Secret Snowflake pick a gift you'll love. The whole group can see it.</p>

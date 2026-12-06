@@ -1,9 +1,12 @@
-// Organizer screen, name dropdown, reveal, stale draw, re-draw and a two-tab race, against `npm run dev`.
+// Organizer screen (saving the list runs the draw), name dropdown, reveal, a failed draw and its retry, re-draw, a
+// two-tab race, one profile per person, hand links, a typed-only list and rules published before the draw existed,
+// against `npm run dev`.
 // Re-runnable: it reloads the rules with the dev organizer code and clears the emulator data first.
 // E2E_WIDTH / E2E_HEIGHT change the phone viewport.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { failableWrites } from './e2e-helpers.mjs';
 import { startEnv, keysFor, organizerKey, DEV_ORGANIZER_CODE } from './rules-env.mjs';
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5500/';
@@ -23,8 +26,8 @@ async function asAdmin(fn, { clear = false } = {}) {
     await env.cleanup();
   }
 }
-const seedProfile = (group, id, name, updatedAt) => group.collection('profiles').doc(id)
-  .set({ name, allergies: '', color1: '#c56b3d', color2: '#ceab79', photos: [], updatedAt });
+const seedProfile = (group, id, name, updatedAt, extra = {}) => group.collection('profiles').doc(id)
+  .set({ name, allergies: '', color1: '#c56b3d', color2: '#ceab79', photos: [], updatedAt, ...extra });
 // Two "Ann" profiles: the list sorts the older one first, so only a newest-first pick links annProf2.
 const PROFILES = {
   annProf1: ['Ann', '2026-01-01'], annProf2: ['Ann ', '2026-02-01'], boProf: ['Bo', '2026-01-01'],
@@ -49,6 +52,7 @@ async function openTab(context) {
   return page;
 }
 const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/draw-b2-${name}.png`, fullPage: true });
+const shot32 = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/link-32-${name}.png`, fullPage: true });
 const enterPasscode = async (page) => {
   await page.getByLabel('Group passcode').fill(PASSCODE);
   await page.getByRole('button', { name: 'Enter' }).click();
@@ -71,8 +75,13 @@ const drawError = (page) => page.locator('#draw-error');
 const drawStatus = (page) => page.locator('#org-draw-status').textContent();
 const injected = (page) => page.evaluate(() => document.querySelectorAll('img[onerror], img[src="x"]').length);
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+const DRAW_DONE = 'Draw done. Everyone can now see who they give to.';
+const LIST_CHANGE = 'Changing the list re-draws everyone\'s match. Continue?';
+// The organizer buttons stay disabled until both writes of a save are done.
+const idle = (page) => page.waitForFunction(() => !document.getElementById('org-save').disabled);
 
 const orgContext = await browser.newContext(mobile);
+await failableWrites(orgContext, ['writeDraw']);
 const org = await openTab(orgContext);
 await enterPasscode(org);
 await org.getByRole('heading', { name: 'Everyone' }).waitFor();
@@ -87,9 +96,12 @@ await org.waitForFunction(() => document.querySelectorAll('#org-people input').l
 assert.deepEqual((await rowNames(org)).sort(), [HOSTILE, 'Ann', 'Bo', 'Cy'].sort());
 assert.deepEqual(await org.$$eval('#org-people .hint', (h) => h.map((n) => n.textContent)), Array(4).fill('Has a profile'));
 assert.equal(await injected(org), 0);
-assert.equal(await drawStatus(org), 'Save the list, then start the draw.');
-assert.equal(await org.locator('#org-draw').textContent(), 'Start draw');
-step('organizer screen prefills one row per profile name, leaves out the second "Ann" profile, renders names as text');
+assert.equal(await drawStatus(org), 'No list saved yet. "Save list and draw" saves the names and runs the draw.');
+assert.equal(await orgStatus(org).textContent(),
+  'These names come from the profiles. Change or remove any of them and add everyone missing, then save.');
+assert.equal(await org.locator('#org-save').textContent(), 'Save list and draw');
+assert.equal(await org.locator('#org-draw').isHidden(), true);
+step('organizer screen prefills one row per profile name (editable), leaves out the second "Ann" profile, renders names as text; one "Save list and draw" button');
 
 await org.getByLabel('Add a person').fill('  Di  ');
 await org.getByRole('button', { name: 'Add', exact: true }).click();
@@ -102,40 +114,35 @@ step('Add trims the name, marks it "No profile yet", and refuses a blank name');
 
 const boRow = (await row(org, 'Bo')).locator('input');
 await boRow.fill('   ');
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.getByRole('button', { name: 'Save list and draw' }).click();
 await orgError(org).getByText(/^Person \d has no name\. Type one or remove the row\.$/).waitFor();
 await boRow.fill('Bo');
 const cyRow = (await row(org, 'Cy')).locator('input');
 await cyRow.fill(' ANN ');
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.getByRole('button', { name: 'Save list and draw' }).click();
 await orgError(org).getByText('"ANN" is on the list twice. Remove one or make the names different.').waitFor();
 await cyRow.fill('Cy');
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.getByRole('button', { name: 'Save list and draw' }).click();
 await orgError(org).getByText('Enter the organizer code.').waitFor();
 await org.getByLabel('Organizer code').fill('not-the-organizer-code');
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.getByRole('button', { name: 'Save list and draw' }).click();
 await orgError(org).getByText('That organizer code did not work.').waitFor();
 assert.equal(await orgError(org).textContent(), 'That organizer code did not work. If you are sure it is right, the published '
   + 'Firestore rules do not accept it: check the organizer hash and re-publish them (SETUP.md steps 7 and 8).');
-assert.equal((await meta(org)).participants, null);
-step('Save refuses a blank name, a case-insensitive duplicate, a missing code and a wrong code; nothing is stored');
+assert.deepEqual(await meta(org), { participants: null, draw: null });
+assert.equal(await drawMsg(org).textContent(), '');
+step('Save refuses a blank name, a case-insensitive duplicate, a missing code and a wrong code; nothing is stored and no draw runs');
 
 await org.getByLabel('Organizer code').fill(`  ${DEV_ORGANIZER_CODE}  `);
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.getByRole('button', { name: 'Save list and draw' }).click();
 await orgStatus(org).getByText('Saved.', { exact: true }).waitFor();
+await drawMsg(org).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(org);
 let { participants, draw } = await meta(org);
 assert.equal(participants.rev, 1);
 assert.deepEqual(Object.values(participants.people).sort(), [HOSTILE, 'Ann', 'Bo', 'Cy', 'Di'].sort());
 assert.deepEqual(Object.values(participants.profiles).sort(), ['annProf2', 'boProf', 'cyProf', 'hostProf']);
-assert.equal(draw, null);
-assert.equal(await drawStatus(org), 'Draw not started yet.');
-step('right code (spaces trimmed) saves 5 people, one profile each; of the two "Ann" profiles the newest (annProf2) is linked');
-
-await org.getByRole('button', { name: 'Start draw' }).click();
-await drawMsg(org).getByText('Draw done. Everyone can now see who they give to.').waitFor();
-assert.equal(await orgStatus(org).textContent(), '');
 assert.equal(await org.$eval('#draw-status', (n) => n.compareDocumentPosition(document.getElementById('org-save')) & Node.DOCUMENT_POSITION_PRECEDING), 2);
-({ participants, draw } = await meta(org));
 assert.deepEqual(org.dialogs, []);
 assert.equal(draw.rev, 1);
 assert.equal(draw.participantsRev, 1);
@@ -143,11 +150,12 @@ assert.deepEqual(Object.keys(draw.assignments).sort(), Object.keys(participants.
 assert.deepEqual(Object.values(draw.assignments).sort(), Object.keys(participants.people).sort());
 assert.ok(Object.entries(draw.assignments).every(([g, r]) => g !== r));
 assert.equal(await drawStatus(org), 'Draw done for 5 people.');
+assert.equal(await org.locator('#org-save').textContent(), 'Save list and re-draw');
 assert.equal(await org.locator('#org-draw').textContent(), 'Re-draw');
 assert.equal(await overflows(org), false);
 assert.equal((await org.locator('#view-organizer').textContent()).includes(draw.drawId), false);
 await shot(org, 'organizer');
-step('Start draw (no warning the first time) stores a derangement of the 5 people for list rev 1; its message has its own line below Save');
+step('the first "Save list and draw" (code spaces trimmed, no warning) saves 5 people, one profile each (the newest "Ann", annProf2), then draws a derangement for list rev 1; the draw message has its own line below the button');
 
 const idOf = (p, name) => Object.entries(p.people).find(([, n]) => n === name)[0];
 const memberContext = await browser.newContext(mobile);
@@ -172,10 +180,10 @@ async function expectReveal(page, name, p, d) {
   const profileId = p.profiles[receiver];
   await page.getByRole('heading', { name: `Hi, ${name}`, exact: true }).waitFor();
   if (profileId) {
-    assert.equal(await reveal(page).textContent(), `You are the Secret Snowflake for ${receiverName}`);
+    assert.equal(await reveal(page).textContent(), `Your Secret Snowflake is ${receiverName}`);
     assert.equal(await reveal(page).locator('a').getAttribute('href'), `#/p/${profileId}`);
   } else {
-    assert.equal(await reveal(page).textContent(), `You are the Secret Snowflake for ${receiverName} (no profile yet)`);
+    assert.equal(await reveal(page).textContent(), `Your Secret Snowflake is ${receiverName}. They haven't made a profile yet.`);
     assert.equal(await reveal(page).locator('a').count(), 0);
   }
   const mine = p.profiles[idOf(p, name)];
@@ -208,7 +216,7 @@ await member.reload();
 await member.getByRole('heading', { name: `Edit ${first.trim()}`, exact: true }).waitFor();
 await member.goto(`${BASE}?emulator#/`);
 await expectReveal(member, first, participants, draw);
-step(`choosing "${first}" shows "You are the Secret Snowflake for X" linked to X's profile, and "Edit my profile" opens theirs; a reload keeps the name`);
+step(`choosing "${first}" shows "Your Secret Snowflake is X" linked to X's profile, and "Edit my profile" opens theirs; a reload keeps the name`);
 
 for (const name of Object.values(participants.people).filter((n) => n !== first)) {
   await member.getByRole('button', { name: 'Leave' }).click();
@@ -217,37 +225,52 @@ for (const name of Object.values(participants.people).filter((n) => n !== first)
   await expectReveal(member, name, participants, draw);
   assert.equal(await injected(member), 0);
 }
-step('every participant sees exactly their stored match; Di (no profile) gets "Add my profile", and whoever drew Di sees "(no profile yet)"');
+step('every participant sees exactly their stored match; Di (no profile) gets "Add my profile", and whoever drew Di sees "They haven\'t made a profile yet."');
 
 // Di had no profile when the list was saved and members cannot change the list, so her new profile is found by name.
 await member.getByRole('button', { name: 'Leave' }).click();
 await enterPasscode(member);
 await chooseName(member, 'Di');
 await member.getByRole('heading', { name: 'Hi, Di', exact: true }).waitFor();
+await member.waitForFunction(() => document.getElementById('me-edit').textContent === 'Add my profile');
+assert.equal(await member.locator('#list-add').isVisible(), true);
+assert.equal(await member.locator('#list-add').getAttribute('href'), '#/new/me');
 await member.getByRole('link', { name: 'Add my profile' }).click();
 await member.getByRole('heading', { name: 'Add profile' }).waitFor();
 assert.equal(await member.getByLabel('Name', { exact: true }).inputValue(), 'Di');
 await member.getByRole('button', { name: 'Save profile' }).click();
 await member.getByRole('heading', { name: 'Di', exact: true }).waitFor();
 const diProfile = decodeURIComponent((await member.evaluate(() => location.hash)).split('/')[2]);
+assert.equal(diProfile, `p${idOf(participants, 'Di')}`, 'her profile id comes from her participant id');
 await member.getByRole('link', { name: 'Back to everyone' }).click();
 await member.waitForFunction(() => document.getElementById('me-edit').textContent === 'Edit my profile');
 assert.equal(await member.locator('#me-edit').getAttribute('href'), `#/edit/${diProfile}`);
+assert.equal(await member.locator('#list-add').isHidden(), true);
+await member.evaluate(() => { location.hash = '#/new/me'; });
+await member.getByRole('heading', { name: 'Edit Di', exact: true }).waitFor();
+await member.getByLabel('Allergies').fill('Walnuts');
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Di', exact: true }).waitFor();
+assert.equal(await member.evaluate(() => location.hash), `#/p/${diProfile}`);
+await shot32(member, 'own-profile');
+await member.getByRole('link', { name: 'Back to everyone' }).click();
 await asAdmin((group) => seedProfile(group, 'diOld', 'di', new Date('2020-01-01')));
 const diGiver = participants.people[Object.keys(draw.assignments).find((g) => draw.assignments[g] === idOf(participants, 'Di'))];
 await member.getByRole('button', { name: 'Leave' }).click();
 await enterPasscode(member);
 await chooseName(member, diGiver);
 await member.getByRole('heading', { name: `Hi, ${diGiver}`, exact: true }).waitFor();
-assert.equal(await reveal(member).textContent(), 'You are the Secret Snowflake for Di');
+assert.equal(await reveal(member).textContent(), 'Your Secret Snowflake is Di');
 assert.equal(await reveal(member).locator('a').getAttribute('href'), `#/p/${diProfile}`);
 await shot(member, 'late-profile');
 const diProfiles = await member.evaluate(async (g) => {
   const api = await import('./js/backend.js');
-  return (await api.listProfiles(g)).filter((p) => p.name.trim().toLowerCase() === 'di').map((p) => p.id).sort();
+  return (await api.listProfiles(g)).filter((p) => p.name.trim().toLowerCase() === 'di').map(({ id, participant, allergies }) => ({ id, participant: participant ?? null, allergies }));
 }, G);
-assert.deepEqual(diProfiles, [diProfile, 'diOld'].sort());
-step('a profile Di adds after the draw (name prefilled) links by name: she gets "Edit my profile", her giver\'s reveal links to it, and an older "di" profile loses to the newest');
+assert.deepEqual(diProfiles.sort((a, b) => a.id.localeCompare(b.id)), [
+  { id: diProfile, participant: idOf(participants, 'Di'), allergies: 'Walnuts' }, { id: 'diOld', participant: null, allergies: '' },
+].sort((a, b) => a.id.localeCompare(b.id)));
+step('Di adds her profile after the draw (name prefilled) under an id made from hers, tagged with it; "Add profile" goes to #/new/me and hides once she has one; adding again opens the same profile (still one); her giver\'s reveal links to it, and an older "di" profile loses');
 
 await org.getByRole('link', { name: 'Back to everyone' }).click();
 await org.getByRole('heading', { name: 'Who are you?' }).waitFor();
@@ -260,54 +283,104 @@ assert.equal(await org.locator('#org-code').inputValue(), '');
 await org.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
 step('leaving the organizer screen clears the organizer code; back on it, Di\'s late profile shows as linked');
 
+const metaBefore = await meta(org);
+assert.equal(await drawStatus(org), 'Draw done for 5 people.');
+await org.getByRole('button', { name: 'Save list and re-draw' }).click();
+await orgStatus(org).getByText('The names have not changed, so nothing was saved. To draw again, tap "Re-draw".').waitFor();
+assert.deepEqual(org.dialogs, []);
+assert.deepEqual(await meta(org), metaBefore);
+step('a profile linked since the save is not a change: no "unsaved changes", and Save with the same names saves nothing, draws nothing and asks nothing');
+
 await org.getByLabel('Add a person').fill('Eve');
 await org.getByRole('button', { name: 'Add', exact: true }).click();
-assert.equal(await drawStatus(org), 'Draw done for 5 people. You have unsaved changes: saving them hides everyone\'s match until you draw again.');
-await org.getByRole('button', { name: 'Re-draw' }).click();
+assert.equal(await drawStatus(org), 'Draw done for 5 people. You have unsaved changes: saving them re-draws everyone\'s match.');
+await org.getByRole('button', { name: 'Re-draw', exact: true }).click();
 await drawError(org).getByText('Save the participant list first.').waitFor();
-await org.getByRole('button', { name: 'Save participants' }).click();
+org.answer = false;
+await org.getByRole('button', { name: 'Save list and re-draw' }).click();
+assert.deepEqual(org.dialogs, [LIST_CHANGE]);
+assert.deepEqual(await meta(org), metaBefore);
+assert.equal((await rowNames(org)).at(-1), 'Eve');
+assert.equal(await orgStatus(org).textContent(), '');
+step('adding Eve shows "saving them re-draws everyone\'s match"; Save asks "Changing the list re-draws everyone\'s match. Continue?"; Cancel saves nothing and keeps the edit');
+
+org.answer = true;
+await org.getByRole('button', { name: 'Save list and re-draw' }).click();
 await orgStatus(org).getByText('Saved.', { exact: true }).waitFor();
-assert.equal(await drawError(org).isHidden(), true);
-assert.equal(await drawStatus(org), 'The list changed after the last draw, so nobody sees a match. Draw again.');
+await drawMsg(org).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(org);
+assert.deepEqual(org.dialogs, [LIST_CHANGE, LIST_CHANGE]);
 ({ participants, draw } = await meta(org));
 assert.equal(participants.rev, 2);
 assert.equal(participants.profiles[idOf(participants, 'Di')], diProfile);
-assert.equal(draw.participantsRev, 1);
+assert.equal(draw.rev, 2);
+assert.equal(draw.participantsRev, 2);
+assert.ok(Object.entries(draw.assignments).every(([g, r]) => g !== r));
+assert.deepEqual(Object.keys(draw.assignments).sort(), Object.keys(participants.people).sort());
+assert.equal(await drawStatus(org), 'Draw done for 6 people.');
 await member.reload();
-await member.getByRole('heading', { name: /^Hi, / }).waitFor();
-assert.equal(await reveal(member).textContent(), 'Draw not started yet.');
-await shot(member, 'stale');
-step('after the list changes (Eve added, rev 2) the old draw is stale: the member sees "Draw not started yet"');
+await expectReveal(member, diGiver, participants, draw);
+step('OK saves the list (rev 2, Di\'s profile link recorded) and re-draws for rev 2: the member sees their new match at once');
 
-const memberName = (await member.locator('#me-title').textContent()).slice(4);
+const memberName = diGiver;
 await (await row(org, memberName)).getByRole('button', { name: /^Remove person/ }).click();
-await org.getByRole('button', { name: 'Save participants' }).click();
+await org.evaluate(() => { globalThis.failWrites = { writeDraw: 1 }; });
+await org.getByRole('button', { name: 'Save list and re-draw' }).click();
 await orgStatus(org).getByText('Saved.', { exact: true }).waitFor();
+await drawError(org).getByText('The list is saved, but the draw did not run').waitFor();
+await idle(org);
+assert.equal(await drawError(org).textContent(), 'The list is saved, but the draw did not run, so nobody sees a match yet. '
+  + 'Check your connection, then tap "Run the draw".');
+assert.equal(await drawStatus(org), 'The list changed after the last draw, so nobody sees a match. Tap "Run the draw".');
+assert.equal(await org.locator('#org-draw').textContent(), 'Run the draw');
+assert.equal(await org.locator('#org-save').textContent(), 'Save list and draw');
+({ participants, draw } = await meta(org));
+assert.equal(participants.rev, 3);
+assert.equal(draw.rev, 2);
+assert.equal(draw.participantsRev, 2);
+await shot(org, 'draw-failed');
 await member.reload();
 await member.getByRole('heading', { name: 'Who are you?' }).waitFor();
 assert.equal(await member.$$eval('#who option', (o, n) => o.some((x) => x.textContent === n), memberName), false);
 await chooseName(member, 'Eve');
 await member.getByRole('heading', { name: 'Hi, Eve', exact: true }).waitFor();
 assert.equal(await reveal(member).textContent(), 'Draw not started yet.');
-step(`removing ${memberName} from the list sends that member back to the name step on reload`);
+await shot(member, 'stale');
+step(`removing ${memberName} saves (rev 3) but the draw fails (simulated lost connection): a clear message and "Run the draw"; members see "Draw not started yet", and ${memberName} is back to the name step`);
+
+const dialogsBefore = org.dialogs.length;
+await org.getByRole('button', { name: 'Run the draw' }).click();
+await drawMsg(org).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(org);
+assert.equal(org.dialogs.length, dialogsBefore, 'no warning: nobody had a current match');
+({ participants, draw } = await meta(org));
+assert.equal(participants.rev, 3);
+assert.equal(draw.rev, 3);
+assert.equal(draw.participantsRev, 3);
+assert.equal(await drawStatus(org), `Draw done for ${Object.keys(participants.people).length} people.`);
+assert.equal(await org.locator('#org-draw').textContent(), 'Re-draw');
+await member.reload();
+await expectReveal(member, 'Eve', participants, draw);
+step('"Run the draw" (no warning) draws for rev 3, and Eve sees her match');
 
 await org.getByLabel('Organizer code').fill('');
-await org.getByRole('button', { name: 'Re-draw' }).click();
+await org.getByRole('button', { name: 'Re-draw', exact: true }).click();
 await drawError(org).getByText('Enter the organizer code.').waitFor();
 assert.equal(await orgError(org).isHidden(), true);
-assert.equal(org.dialogs.length, 0);
+assert.equal(org.dialogs.length, dialogsBefore);
 await org.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
 org.answer = false;
-await org.getByRole('button', { name: 'Re-draw' }).click();
-assert.equal(org.dialogs.length, 1);
-assert.match(org.dialogs[0], /replaces everyone's match/);
-assert.equal((await meta(org)).draw.rev, 1);
+await org.getByRole('button', { name: 'Re-draw', exact: true }).click();
+assert.equal(org.dialogs.length, dialogsBefore + 1);
+assert.match(org.dialogs.at(-1), /replaces everyone's match/);
+assert.equal((await meta(org)).draw.rev, 3);
 org.answer = true;
-await org.getByRole('button', { name: 'Re-draw' }).click();
-await drawMsg(org).getByText('Draw done. Everyone can now see who they give to.').waitFor();
-assert.equal(org.dialogs.length, 2);
+await org.getByRole('button', { name: 'Re-draw', exact: true }).click();
+await drawMsg(org).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(org);
+assert.equal(org.dialogs.length, dialogsBefore + 2);
 ({ participants, draw } = await meta(org));
-assert.equal(draw.rev, 2);
+assert.equal(draw.rev, 4);
 assert.equal(draw.participantsRev, participants.rev);
 assert.equal(await drawStatus(org), `Draw done for ${Object.keys(participants.people).length} people.`);
 await shot(org, 'redraw');
@@ -321,6 +394,7 @@ step('Re-draw without the code asks for it on the draw line; with it, it warns t
 const tabA = org;
 // A new tab has its own sessionStorage, so it passes the gate itself.
 const tabB = await openTab(orgContext);
+tabB.answer = true;
 await tabB.goto(`${BASE}?emulator#/organizer`);
 await enterPasscode(tabB);
 await tabB.waitForFunction(() => document.querySelectorAll('#org-people input').length > 0);
@@ -330,16 +404,19 @@ await tabA.waitForFunction(() => document.querySelectorAll('#org-people input').
 await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
 await tabB.getByLabel('Add a person').fill('Fay');
 await tabB.getByRole('button', { name: 'Add', exact: true }).click();
-await tabB.getByRole('button', { name: 'Save participants' }).click();
+await tabB.locator('#org-save').click();
 await orgStatus(tabB).getByText('Saved.', { exact: true }).waitFor();
+await idle(tabB);
 await tabA.getByLabel('Add a person').fill('Gus');
 await tabA.getByRole('button', { name: 'Add', exact: true }).click();
-await tabA.getByRole('button', { name: 'Save participants' }).click();
+await tabA.locator('#org-save').click();
 await orgStatus(tabA).getByText('Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.').waitFor();
-({ participants } = await meta(tabA));
+await idle(tabA);
+({ participants, draw } = await meta(tabA));
 assert.ok(Object.values(participants.people).includes('Gus'));
 assert.ok(!Object.values(participants.people).includes('Fay'));
-step('a stale tab saving after another tab is not refused: it replaces the other save and says so');
+assert.equal(draw.participantsRev, participants.rev);
+step('a stale tab saving after another tab is not refused: it replaces the other save, says so, and its draw matches the list it saved');
 
 const RACE_MSG = 'Not saved: someone else (another tab or device) saved at the same moment. Reload this page to see the latest, then try again.';
 const REPLACED_MSG = 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.';
@@ -358,8 +435,9 @@ for (let i = 0; i < 3; i++) {
     await tab.getByLabel('Add a person').fill(name);
     await tab.getByRole('button', { name: 'Add', exact: true }).click();
   }
-  await Promise.all([tabA, tabB].map((t) => t.getByRole('button', { name: 'Save participants' }).click()));
+  await Promise.all([tabA, tabB].map((t) => t.locator('#org-save').click()));
   const messages = await Promise.all([tabA, tabB].map(settledMessage));
+  await Promise.all([tabA, tabB].map(idle));
   console.log(`ui race ${i}: ${JSON.stringify(messages)}`);
   for (const m of messages) uiTally[m] = (uiTally[m] ?? 0) + 1;
   assert.ok(messages.includes('Saved.'), 'one of the two saves lands');
@@ -435,7 +513,7 @@ assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
 assert.equal(await reveal(member).locator('a').getAttribute('href'), '#/p/cyAsBea');
 step('a profile named "Bea" that the list links to Cy is not used for Bea: she gets "Add my profile", and her match link to Cy opens it');
 
-const DRAW_NOTE = 'Ann is in the draw; their Secret Snowflake will see "no profile yet" until they add a new one.';
+const DRAW_NOTE = 'Ann is in the draw; their Secret Snowflake will see "They haven\'t made a profile yet." until they add a new one.';
 const askDelete = async (page, name, answer) => {
   await page.goto(`${BASE}?emulator#/`);
   await page.waitForFunction(() => !document.getElementById('view-list').hidden && document.querySelectorAll('.card').length > 0);
@@ -461,7 +539,7 @@ await member.getByRole('heading', { name: 'Hi, Bea', exact: true }).waitFor();
 await member.waitForFunction(() => ![...document.querySelectorAll('.card-name')].some((n) => n.textContent === 'Ann'));
 assert.deepEqual(await meta(member), before21);
 await signIn(member, 'Cy');
-assert.equal(await reveal(member).textContent(), 'You are the Secret Snowflake for Ann (no profile yet)');
+assert.equal(await reveal(member).textContent(), 'Your Secret Snowflake is Ann. They haven\'t made a profile yet.');
 await shot21(member, 'reveal-no-profile');
 await signIn(member, 'Ann');
 assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
@@ -469,7 +547,264 @@ await shot21(member, 'my-profile-cleared');
 await member.getByRole('link', { name: 'Organizer' }).click();
 await member.waitForFunction(() => document.querySelectorAll('#org-people input').length === 4);
 assert.equal(await (await row(member, 'Ann')).locator('.hint').textContent(), 'No profile yet');
-step('after the delete the list and draw docs are unchanged; Cy sees "Ann (no profile yet)", Ann gets "Add my profile", and the organizer screen shows Ann without a profile');
+step('after the delete the list and draw docs are unchanged; Cy sees "Ann. They haven\'t made a profile yet.", Ann gets "Add my profile", and the organizer screen shows Ann without a profile');
+
+// Linking profiles that do not match a name: Kat names her profile "Katherine"; Lee's profile "Leland" carries his
+// participant id; the organizer hand-links Lee to an odd profile and sets Mo to None. Seeded with rules disabled.
+await asAdmin(async (group) => {
+  await seedProfile(group, 'leeTagged', 'Leland', new Date('2026-05-01'), { participant: 'lee' });
+  await seedProfile(group, 'oddProf', 'Mystery Elf', new Date('2026-05-01'));
+  await seedProfile(group, 'moProf', 'Mo', new Date('2026-05-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { kat: 'Kat', lee: 'Lee', mo: 'Mo' }, profiles: {}, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { kat: 'lee', lee: 'mo', mo: 'kat' }, drawId: 'seededDraw32', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+}, { clear: true });
+const linksDoc = (page) => page.evaluate(async (g) => (await import('./js/backend.js')).readLinks(g), G);
+const revealOf = async (page) => [await reveal(page).textContent(),
+  (await reveal(page).locator('a').count()) ? await reveal(page).locator('a').getAttribute('href') : null];
+await signIn(member, 'Kat');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Lee', '#/p/leeTagged']);
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+await member.getByRole('link', { name: 'Add my profile' }).click();
+await member.getByRole('heading', { name: 'Add profile' }).waitFor();
+assert.equal(await member.getByLabel('Name', { exact: true }).inputValue(), 'Kat');
+await member.getByLabel('Name', { exact: true }).fill('Katherine');
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Katherine', exact: true }).waitFor();
+assert.equal(await member.evaluate(() => location.hash), '#/p/pkat');
+await member.getByRole('link', { name: 'Back to everyone' }).click();
+await member.waitForFunction(() => document.getElementById('me-edit').textContent === 'Edit my profile');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/pkat']);
+await member.evaluate(() => { location.hash = '#/new'; });
+await member.getByRole('heading', { name: 'Edit Katherine', exact: true }).waitFor();
+await member.goto(`${BASE}?emulator#/`);
+await member.getByRole('heading', { name: 'Hi, Kat', exact: true }).waitFor();
+await signIn(member, 'Mo');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Kat', '#/p/pkat']);
+await shot32(member, 'reveal-mismatch');
+step('a profile that does not match the name still links: Kat\'s "Katherine" (saved through "Add my profile") reaches Mo\'s reveal, and Lee\'s "Leland", tagged with his id, reaches Kat\'s; a typed #/new with a name picked opens her profile instead of making a second');
+
+const metaBefore32 = await meta(tabA);
+await tabA.evaluate(() => { location.hash = '#/'; });
+await tabA.evaluate(() => { location.hash = '#/organizer'; });
+// "Mystery Elf" is nobody's yet, so it is offered as a new row (named, not an unsaved change); removing it leaves the
+// list unchanged.
+await tabA.waitForFunction(() => document.querySelectorAll('#org-people input').length === 4);
+assert.deepEqual(await rowNames(tabA), ['Kat', 'Lee', 'Mo', 'Mystery Elf']);
+assert.equal(await drawStatus(tabA), 'Draw done for 3 people. Not on the list yet, from their profiles: Mystery Elf. Remove them, or save to add them.');
+const pickOf = (name) => row(tabA, name).then((r) => r.locator('select'));
+const autoLabel = async (name) => (await pickOf(name)).locator('option').first().textContent();
+assert.deepEqual([await autoLabel('Kat'), await autoLabel('Lee'), await autoLabel('Mo')], ['Auto: Katherine', 'Auto: Leland', 'Auto: Mo']);
+assert.equal(await (await pickOf('Lee')).getAttribute('aria-label'), 'Person 2 profile');
+await (await row(tabA, 'Mystery Elf')).getByRole('button', { name: /^Remove person/ }).click();
+// Katherine (Kat's own id), Leland (tagged Lee) and Mo (matched by name) belong to someone on the list, so only their
+// owner is offered them.
+const offeredTo = async (name) => (await pickOf(name)).locator('option').allTextContents();
+assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
+assert.deepEqual(await offeredTo('Kat'), ['Auto: Katherine', 'Katherine', 'Mystery Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Lee'), ['Auto: Leland', 'Leland', 'Mystery Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Mo'), ['Auto: Mo', 'Mo', 'Mystery Elf', 'None (show no profile)']);
+assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
+await (await pickOf('Lee')).selectOption({ label: 'Mystery Elf' });
+await (await pickOf('Mo')).selectOption({ label: 'None (show no profile)' });
+assert.deepEqual(await tabA.$$eval('#org-people .hint', (h) => h.map((n) => n.textContent)), ['Has a profile', 'Has a profile', 'No profile (None)']);
+assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
+await tabA.getByLabel('Organizer code').fill('not-the-organizer-code');
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgError(tabA).getByText('That organizer code did not work.').waitFor();
+assert.equal(await linksDoc(tabA), null);
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+const dialogs32 = tabA.dialogs.length;
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(tabA.dialogs.length, dialogs32, 'no re-draw warning');
+assert.deepEqual(await meta(tabA), metaBefore32, 'the list and the draw are untouched');
+const saved32 = await linksDoc(tabA);
+assert.deepEqual([saved32.links, saved32.rev], [{ lee: 'oddProf', mo: 'none' }, 1]);
+assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
+assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
+assert.equal(await overflows(tabA), false);
+await shot32(tabA, 'organizer');
+step('the organizer screen has a "Profile" dropdown per person (Auto shows what it links to; profiles owned by another person on the list are not offered); a wrong code saves nothing; "Save profile links" stores Lee -> "Mystery Elf" and Mo -> None in meta/links without touching the list or the draw');
+
+await signIn(member, 'Kat');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Lee', '#/p/oddProf']);
+await signIn(member, 'Lee');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Mo. They haven\'t made a profile yet.', null]);
+await shot32(member, 'none');
+await signIn(member, 'Mo');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Kat', '#/p/pkat']);
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+step('with the hand links, everyone keeps their match (Kat -> Lee, Lee -> Mo, Mo -> Kat): Kat\'s link goes to "Mystery Elf", None hides Mo\'s profile from Lee (and from Mo), and Mo\'s reveal is unchanged');
+
+await tabA.evaluate(() => { location.hash = '#/'; });
+await tabA.evaluate(() => { location.hash = '#/organizer'; });
+await tabA.waitForFunction(() => document.querySelectorAll('#org-people input').length === 3);
+assert.equal(await (await pickOf('Lee')).inputValue(), 'oddProf');
+assert.equal(await (await pickOf('Mo')).inputValue(), 'none');
+await (await pickOf('Lee')).selectOption('');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+const resaved32 = await linksDoc(tabA);
+assert.deepEqual([resaved32.links, resaved32.rev], [{ mo: 'none' }, 2]);
+assert.deepEqual(await meta(tabA), metaBefore32);
+await signIn(member, 'Kat');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Lee', '#/p/leeTagged']);
+step('the saved hand links come back on the organizer screen; setting Lee back to Auto (links rev 2) links Kat\'s match to "Leland" again');
+
+// Profiles that "Auto" gives to someone without a tag: Bo's, linked by the list, and Cy's, made under Cy's own id.
+// Neither is offered to Di. Then a hand link from Di to Bo's (now tagged) profile, as saved before that check: it is
+// ignored, and the organizer sees Di as "Auto" with a note and a "Save profile links" that drops it.
+const seed33 = (boExtra, links) => asAdmin(async (group) => {
+  await seedProfile(group, 'boProf', 'Bo', new Date('2026-01-01'), boExtra);
+  await seedProfile(group, 'pcy', 'Snowy', new Date('2026-01-01'));
+  await seedProfile(group, 'spareProf', 'Spare Elf', new Date('2026-01-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { bo: 'Bo', di: 'Di', cy: 'Cy' }, profiles: { bo: 'boProf' }, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { bo: 'di', di: 'cy', cy: 'bo' }, drawId: 'seededDraw33', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+  if (links) await group.collection('meta').doc('links').set({ links, rev: 1, proof: 'seeded', updatedAt: new Date() });
+}, { clear: true });
+const reopenOrganizer = async (rows) => {
+  await tabA.evaluate(() => { location.hash = '#/'; });
+  await tabA.evaluate(() => { location.hash = '#/organizer'; });
+  await tabA.waitForFunction((n) => document.querySelectorAll('#org-people input').length === n, rows);
+};
+await seed33({});
+await reopenOrganizer(4);
+await (await row(tabA, 'Spare Elf')).getByRole('button', { name: /^Remove person/ }).click();
+assert.deepEqual(await offeredTo('Di'), ['Auto: no profile yet', 'Spare Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Bo'), ['Auto: Bo', 'Bo', 'Spare Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Cy'), ['Auto: Snowy', 'Snowy', 'Spare Elf', 'None (show no profile)']);
+step('Bo\'s untagged profile (linked by the list) and Cy\'s untagged own-id profile are not offered to Di');
+
+await seed33({ participant: 'bo' }, { di: 'boProf' });
+await signIn(member, 'Di');
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+await signIn(member, 'Bo');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Di. They haven\'t made a profile yet.', null]);
+await reopenOrganizer(4);
+await (await row(tabA, 'Spare Elf')).getByRole('button', { name: /^Remove person/ }).click();
+const diPick = await pickOf('Di');
+assert.deepEqual(await diPick.evaluate((s) => [s.value, s.selectedIndex]), ['', 0]);
+assert.equal(await (await row(tabA, 'Di')).locator('.hint').textContent(),
+  'No profile yet. The old link to "Bo" is ignored: that profile is someone else\'s.');
+assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
+assert.equal(await tabA.locator('#org-links-save').isHidden(), false);
+await shot32(tabA, 'stale-link');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+assert.deepEqual((await linksDoc(tabA)).links, {});
+assert.equal(await (await row(tabA, 'Di')).locator('.hint').textContent(), 'No profile yet');
+assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
+step('a stored hand link from Di to Bo\'s profile is ignored: Di gets "Add my profile", Bo\'s reveal of Di shows no profile, and the organizer sees Di as "Auto" with a note; "Save profile links" shows and drops the link');
+
+// No profiles at all: the organizer types every name, and the first save draws.
+await asAdmin(async () => {}, { clear: true });
+// tabA is already on #/organizer, so leave and come back to re-render it.
+await tabA.evaluate(() => { location.hash = '#/'; });
+await tabA.evaluate(() => { location.hash = '#/organizer'; });
+await orgStatus(tabA).getByText('Type the name of everyone taking part under "Add a person", then save.').waitFor();
+assert.equal(await tabA.locator('#org-people li').count(), 0);
+assert.equal(await drawStatus(tabA), 'No list saved yet. "Save list and draw" saves the names and runs the draw.');
+assert.equal(await tabA.locator('#org-draw').isHidden(), true);
+for (const name of ['Kit', 'Lou', 'Max']) {
+  await tabA.getByLabel('Add a person').fill(name);
+  await tabA.getByLabel('Add a person').press('Enter');
+}
+await (await row(tabA, 'Lou')).locator('input').fill('Lu');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+const typedDialogs = tabA.dialogs.length;
+await tabA.getByRole('button', { name: 'Save list and draw' }).click();
+await drawMsg(tabA).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(tabA.dialogs.length, typedDialogs);
+({ participants, draw } = await meta(tabA));
+assert.deepEqual(Object.values(participants.people).sort(), ['Kit', 'Lu', 'Max']);
+assert.deepEqual(participants.profiles, {});
+assert.equal(draw.participantsRev, participants.rev);
+assert.ok(Object.entries(draw.assignments).every(([g, r]) => g !== r));
+await shot(tabA, 'typed-only');
+await signIn(member, 'Kit');
+await expectReveal(member, 'Kit', participants, draw);
+await shot(member, 'typed-only-reveal');
+step('with no profiles the organizer types the names (Enter adds, a row can be edited), and "Save list and draw" saves and draws at once; Kit sees "They haven\'t made a profile yet." for their match');
+
+// Rules published before the participant tag refuse it; the site saves the profile without the tag, under the same id.
+await asAdmin(async (group) => {
+  await group.collection('meta').doc('participants').set({
+    people: { ola: 'Ola', pip: 'Pip' }, profiles: {}, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+}, { clear: true });
+const withoutTag = (src) => {
+  const out = src.replace("required.concat(['notes', 'participant'])", "required.concat(['notes'])");
+  assert.notEqual(out, src, 'participant found in validProfile');
+  return out;
+};
+await (await startEnv({ ...keysFor(PASSCODE), organizer: organizerKey(DEV_ORGANIZER_CODE), editFirestoreRules: withoutTag })).cleanup();
+try {
+  await signIn(member, 'Ola');
+  await member.getByRole('link', { name: 'Add my profile' }).click();
+  await member.getByRole('heading', { name: 'Add profile' }).waitFor();
+  await member.getByRole('button', { name: 'Save profile' }).click();
+  await member.getByRole('heading', { name: 'Ola', exact: true }).waitFor();
+  assert.equal(await member.evaluate(() => location.hash), '#/p/pola');
+  const olaDoc = await member.evaluate(async (g) => (await import('./js/backend.js')).getProfile(g, 'pola'), G);
+  assert.equal('participant' in olaDoc, false);
+  await member.getByRole('link', { name: 'Back to everyone' }).click();
+  await member.waitForFunction(() => document.getElementById('me-edit').textContent === 'Edit my profile');
+} finally {
+  await (await startEnv({ ...keysFor(PASSCODE), organizer: organizerKey(DEV_ORGANIZER_CODE) })).cleanup();
+}
+step('with rules that predate the participant tag, "Add my profile" still saves (without the tag) under the person\'s own id, and it is still found as theirs');
+
+// Rules published before the draw existed have no meta rules, so reading the list is denied. The profiles read decides
+// the passcode, so the list must still load (this locked everyone out on the live site).
+await asAdmin((group) => seedProfile(group, 'oldRulesProf', 'Nia', new Date('2026-04-01')), { clear: true });
+const withoutMeta = (src) => {
+  const re = /\n *match \/groups\/\{g\}\/meta\/(participants|draw|links) \{[^}]*\}/g;
+  assert.equal(src.match(re)?.length, 3, 'all three meta rules found');
+  return src.replace(re, '');
+};
+await (await startEnv({ ...keysFor(PASSCODE), organizer: organizerKey(DEV_ORGANIZER_CODE), editFirestoreRules: withoutMeta })).cleanup();
+const deniedMeta = await member.evaluate(async (g) => {
+  const api = await import('./js/backend.js');
+  return api.readParticipants(g).then(() => 'read', (e) => e.code);
+}, G);
+assert.equal(deniedMeta, 'permission-denied', 'the old rules deny the participants doc');
+await member.goto(`${BASE}?emulator#/`);
+await member.getByRole('button', { name: 'Leave' }).click();
+await enterPasscode(member);
+await member.getByRole('heading', { name: 'Everyone' }).waitFor();
+// The list keeps the previous cards until its reload resolves, so wait for this one by name.
+await member.waitForFunction(() => [...document.querySelectorAll('.card-name')].map((n) => n.textContent).join() === 'Nia');
+assert.equal(await member.locator('#gate').isHidden(), true);
+assert.equal(await member.locator('#me-panel').isHidden(), true);
+await shot(member, 'old-rules-list');
+await member.evaluate(() => { location.hash = '#/organizer'; });
+await member.waitForFunction(() => document.querySelectorAll('#org-people select').length === 1);
+await member.locator('#org-people select').selectOption('none');
+await member.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await member.getByRole('button', { name: 'Save profile links' }).click();
+await orgError(member).getByText('Not saved: the published Firestore rules are older than the profile links. Re-publish them '
+  + '(SETUP.md, "After updating the site"), then try again.', { exact: true }).waitFor();
+await member.goto(`${BASE}?emulator#/`);
+await member.getByRole('button', { name: 'Leave' }).click();
+await member.getByLabel('Group passcode').fill(`${PASSCODE}-wrong`);
+await member.getByRole('button', { name: 'Enter' }).click();
+await member.locator('#gate-error').getByText('That passcode did not work.').waitFor();
+await (await startEnv({ ...keysFor(PASSCODE), organizer: organizerKey(DEV_ORGANIZER_CODE) })).cleanup();
+step('with rules that have no participant, draw or links rules (published before the draw), the right passcode still opens the list, with no name step, "Save profile links" says the rules are out of date (not a wrong code); a wrong passcode is still refused');
 
 assert.deepEqual(pageErrors, []);
 await browser.close();

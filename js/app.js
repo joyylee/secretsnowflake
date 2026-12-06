@@ -38,11 +38,22 @@ const ROOM_PHOTOS_BLOCKED = 'Photos are blocked: the server refused this room\'s
   + 'happening, tell whoever runs this site (SETUP.md "Rooms", step 3).';
 const ROOM_SAVE_REFUSED = 'Saving was refused by the server. Reload the page and try again.';
 const ROOM_DELETE_REFUSED = 'Not deleted: the server refused it. Reload the page and try again. Nothing was changed.';
+const LINKS_RULES_OLD = 'Not saved: the published Firestore rules are older than the profile links. Re-publish them '
+  + '(SETUP.md, "After updating the site"), then try again.';
+const ROOM_LINKS_RULES_OLD = 'Not saved: the room rules on the server are older than the profile links. Tell whoever runs '
+  + 'this site to re-publish firestore-rooms.rules (SETUP.md "Rooms", step 2).';
 const ROOM_WRONG_ORGANIZER_CODE = 'That organizer code did not work. Use the organizer\'s code chosen when this room was started.';
 const ROOM_FULL = `This room already has ${PROFILES_PER_ROOM} profiles, the most a room can hold (deleted ones still count).`;
 const ROOMS_CAP = 'Lots of rooms were started today. Try again tomorrow.';
 const ROOMS_OFF = 'Could not start a room: the server refused it. If you run this site, follow "Rooms" in SETUP.md first.';
 const REDRAW_WARNING = 'Re-draw? This replaces everyone\'s match, including matches people have already seen.';
+const LIST_CHANGE_WARNING = 'Changing the list re-draws everyone\'s match. Continue?';
+const DRAW_DONE = 'Draw done. Everyone can now see who they give to.';
+const DRAW_NOT_RUN = 'The list is saved, but the draw did not run, so nobody sees a match yet.';
+const ROOM_LIST_MISSING = 'The room was started, but the list of names was not saved and the draw did not run. '
+  + 'Tap "Run the draw" to try again.';
+const ROOM_DRAW_MISSING = 'The room was started and the names were saved, but the draw did not run, so nobody sees a '
+  + 'match yet. Tap "Run the draw" to try again.';
 const views = ['view-who', 'view-list', 'view-profile', 'view-edit', 'view-organizer', 'view-create', 'view-created'];
 // "This is me": a participant id, chosen on the honor system (anyone can pick any name).
 const ME_KEY = 'snowflake.me';
@@ -56,9 +67,9 @@ const keySlot = inRoom ? roomId : undefined;
 const brokenLink = inRoom && !isRoomId(roomId);
 const text = inRoom
   ? { wrongPasscode: ROOM_WRONG_PASSCODE, photosBlocked: ROOM_PHOTOS_BLOCKED, saveRefused: ROOM_SAVE_REFUSED,
-    deleteRefused: ROOM_DELETE_REFUSED, wrongOrganizer: ROOM_WRONG_ORGANIZER_CODE }
+    deleteRefused: ROOM_DELETE_REFUSED, wrongOrganizer: ROOM_WRONG_ORGANIZER_CODE, linksRulesOld: ROOM_LINKS_RULES_OLD }
   : { wrongPasscode: WRONG_PASSCODE, photosBlocked: PHOTOS_BLOCKED, saveRefused: SAVE_REFUSED,
-    deleteRefused: DELETE_REFUSED, wrongOrganizer: WRONG_ORGANIZER_CODE };
+    deleteRefused: DELETE_REFUSED, wrongOrganizer: WRONG_ORGANIZER_CODE, linksRulesOld: LINKS_RULES_OLD };
 // A room remembers who you are on this browser until Leave (UI convenience only, README "Security model");
 // the group remembers it for the tab only.
 const [meStorage, meKey] = inRoom ? [localStorage, `${ME_KEY}.${roomId}`] : [sessionStorage, ME_KEY];
@@ -72,6 +83,8 @@ let api = null;
 let store = null;
 // The participants doc, or null while the organizer has not saved a list (then nobody picks a name).
 let roster = null;
+// The organizer's hand links (participant id -> profile id or 'none'), from meta/links; {} while there are none.
+let handLinks = {};
 let me = meStorage.getItem(meKey);
 const needsName = () => Boolean(roster) && !Object.hasOwn(roster.people, me ?? '');
 
@@ -120,16 +133,32 @@ const showPhotoError = (err) => {
   if (msg) showNotice(msg);
 };
 
+// Rules published before the draw existed deny the participants and draw docs. The profiles read alone decides
+// whether the passcode works, so a denied read of those two means "no list yet", not a wrong passcode.
+const unlessDenied = (read) => read.catch((err) => {
+  if (api.isFirestoreDenied(err)) return null;
+  throw err;
+});
+
+// Rules published before the hand links deny reading them, while the passcode still opens the profiles.
+const linksDenied = (read) => read.then(() => false, (err) => api.isFirestoreDenied(err));
+
 // The calls the views make, so they work the same for the group and for a room.
 const groupStore = (k) => ({
   listProfiles: () => api.listProfiles(k.group),
   getProfile: (id) => api.getProfile(k.group, id),
-  readParticipants: () => api.readParticipants(k.group),
-  readDraw: () => api.readDraw(k.group),
+  readParticipants: () => unlessDenied(api.readParticipants(k.group)),
+  readDraw: () => unlessDenied(api.readDraw(k.group)),
+  readLinks: () => unlessDenied(api.readLinks(k.group)),
+  linksRulesMissing: () => linksDenied(api.readLinks(k.group)),
   writeParticipants: (code, list) => api.writeParticipants(k.group, code, list),
   writeDraw: (code) => api.writeDraw(k.group, code),
+  writeLinks: (code, links) => api.writeLinks(k.group, code, links),
   deleteProfile: (id) => api.deleteProfile(k.group, id),
   newProfileId: () => api.newProfileId(k.group),
+  // One profile per person: whoever picked their name saves it under an id made from theirs, so a second "Add"
+  // lands on the same doc.
+  ownProfileId: (pid) => (PROFILE_ID.test(`p${pid}`) ? `p${pid}` : null),
   photoPaths: (id, count) => Array.from({ length: count }, () => api.newPhotoPath(k.photos, id)),
   saveProfile: (id, fields) => api.saveProfile(k.group, id, fields),
 });
@@ -139,14 +168,23 @@ const roomSlotOf = (path) => path.match(/\/([0-2])\.jpg$/)?.[1];
 const roomStore = (room) => ({
   listProfiles: () => api.listRoomProfiles(room),
   getProfile: (id) => api.getRoomProfile(room, id),
-  readParticipants: () => api.readRoomParticipants(room),
-  readDraw: () => api.readRoomDraw(room),
+  readParticipants: () => unlessDenied(api.readRoomParticipants(room)),
+  readDraw: () => unlessDenied(api.readRoomDraw(room)),
+  readLinks: () => unlessDenied(api.readRoomLinks(room)),
+  linksRulesMissing: () => linksDenied(api.readRoomLinks(room)),
   writeParticipants: (code, list) => api.writeRoomParticipants(room, code, list),
   writeDraw: (code) => api.writeRoomDraw(room, code),
+  writeLinks: (code, links) => api.writeRoomLinks(room, code, links),
   deleteProfile: (id) => api.deleteRoomProfile(room, id),
   // Room profile ids come from the room's counter, so a new profile gets its id from createProfile.
   newProfileId: () => null,
+  ownProfileId: () => null,
   async createProfile(fields) {
+    // One profile per person: a profile this person tagged in the meantime (another tab) is updated instead.
+    if (fields.participant) {
+      const mine = (await api.listRoomProfiles(room)).filter((p) => p.participant === fields.participant).sort(newestFirst)[0];
+      if (mine) return mine.id;
+    }
     const fresh = await api.getRoom(room);
     if (fresh && fresh.n >= PROFILES_PER_ROOM) throw Object.assign(new Error('room full'), { code: 'rooms/full' });
     return api.createRoomProfile(room, fields);
@@ -161,7 +199,11 @@ const roomStore = (room) => ({
   saveProfile: (id, fields) => api.saveRoomProfile(room, id, fields),
 });
 
-const loadAll = () => Promise.all([store.listProfiles(), store.readParticipants(), store.readDraw()]);
+async function loadAll() {
+  const all = await Promise.all([store.listProfiles(), store.readParticipants(), store.readDraw(), store.readLinks()]);
+  handLinks = all[3]?.links ?? {};
+  return all;
+}
 
 async function enter(k) {
   api ??= await import('./backend.js');
@@ -262,14 +304,34 @@ function profileNamed(profiles, name, taken) {
   return profiles.filter((p) => !taken.has(p.id) && PROFILE_ID.test(p.id) && sameName(p.name, name)).sort(newestFirst)[0];
 }
 
-// A link to a profile deleted since the list was saved counts as no link; only the organizer can rewrite the list.
-const existingLink = (links, pid, profiles) => (profiles.some((p) => p.id === links[pid]) ? links[pid] : undefined);
-
-// Participant id -> profile id under the current roster: the organizer's link, else the name match above.
-function profileResolver(profiles) {
-  const taken = new Set(Object.values(roster.profiles));
-  return (pid) => existingLink(roster.profiles, pid, profiles) ?? profileNamed(profiles, roster.people[pid], taken)?.id;
+// Participant id -> profile id, strongest first: the organizer's hand link (meta/links; 'none' = no profile), the
+// person's own id (ownProfileId), the list's link (participants.profiles), the newest profile tagged with their id,
+// then the name match above, which skips profiles one of the others gave to someone. autoOrName() is that order
+// without the hand link (the organizer's "Auto"), and owner() the person it gives a profile to. A hand link to a
+// profile deleted since, or owned by someone else, counts as no link (stale()), so it cannot take a profile away.
+function profileSources(profiles, list = roster, links = handLinks) {
+  const ids = new Set(profiles.map((p) => p.id));
+  const exists = (id) => typeof id === 'string' && ids.has(id);
+  const tagged = (pid) => profiles.filter((p) => p.participant === pid).sort(newestFirst)[0]?.id;
+  const auto = (pid) => [store.ownProfileId(pid), list.profiles[pid], tagged(pid)].find(exists);
+  const pids = Object.keys(list.people);
+  const taken = new Set(pids.map(auto).filter(Boolean));
+  const autoOrName = (pid) => auto(pid) ?? profileNamed(profiles, list.people[pid], taken)?.id;
+  const owners = new Map();
+  for (const pid of pids) {
+    const id = autoOrName(pid);
+    if (id && !owners.has(id)) owners.set(id, pid);
+  }
+  const owner = (id) => owners.get(id);
+  const stale = (pid) => exists(links[pid]) && ![undefined, pid].includes(owner(links[pid]));
+  const hand = (pid) => (links[pid] === 'none' ? null : [links[pid]].find((id) => exists(id) && !stale(pid)));
+  const resolve = (pid) => {
+    const h = hand(pid);
+    return h === undefined ? autoOrName(pid) : h ?? undefined;
+  };
+  return { resolve, auto, autoOrName, owner, stale };
 }
+const profileResolver = (profiles) => profileSources(profiles).resolve;
 
 function renderWho() {
   showView('view-who');
@@ -296,24 +358,26 @@ $('who-form').addEventListener('submit', (e) => {
 // A draw counts only for the list it was made from; after the list changes nobody sees a match until a re-draw.
 const currentDraw = (draw) => (roster && draw?.participantsRev === roster.rev ? draw : null);
 
+// Returns my profile id, if I have one.
 function renderMe(draw, profiles) {
   $('me-panel').hidden = !roster;
-  if (!roster) return;
+  if (!roster) return undefined;
   const profileOf = profileResolver(profiles);
   $('me-title').textContent = `Hi, ${roster.people[me]}`;
   const receiver = currentDraw(draw)?.assignments[me];
   const profileId = receiver && profileOf(receiver);
   if (!receiver) $('me-reveal').textContent = 'Draw not started yet.';
   else if (profileId) {
-    $('me-reveal').replaceChildren('You are the Secret Snowflake for ',
+    $('me-reveal').replaceChildren('Your Secret Snowflake is ',
       el('a', { href: `#/p/${encodeURIComponent(profileId)}`, textContent: roster.people[receiver] }));
   } else {
-    $('me-reveal').replaceChildren('You are the Secret Snowflake for ',
-      el('b', { textContent: roster.people[receiver] }), ' (no profile yet)');
+    $('me-reveal').replaceChildren('Your Secret Snowflake is ',
+      el('b', { textContent: roster.people[receiver] }), '. They haven\'t made a profile yet.');
   }
   const mine = profileOf(me);
   $('me-edit').href = mine ? `#/edit/${encodeURIComponent(mine)}` : '#/new/me';
   $('me-edit').textContent = mine ? 'Edit my profile' : 'Add my profile';
+  return mine;
 }
 
 async function renderList() {
@@ -331,9 +395,11 @@ async function renderList() {
     return;
   }
   if (needsName()) { renderWho(); return; }
-  renderMe(draw, profiles);
+  const mine = renderMe(draw, profiles);
   $('room-info').textContent = inRoom ? `${roomName ? `${roomName}. ` : ''}This room closes on ${formatDate(keys.expireAt)}.` : '';
-  $('list-add').hidden = inRoom && Boolean(roster);
+  // Once a name is picked, "Add profile" makes that person's one profile, and goes away when they have it.
+  $('list-add').hidden = Boolean(roster) && (inRoom || Boolean(mine));
+  $('list-add').href = roster ? '#/new/me' : '#/new';
   cards.replaceChildren(...profiles.map((p) => {
     const avatar = p.photos?.length
       ? photoImg(p.photos[0], '', 'avatar')
@@ -381,12 +447,22 @@ async function loadProfile(id) {
   }
 }
 
+// The profile that counts as mine under the current list: the resolved one, else one I made or tagged myself (also
+// when the organizer set my link to None, so I still edit that one instead of making a second).
+async function myProfile() {
+  let profiles;
+  [profiles, roster] = await loadAll();
+  if (!roster || !Object.hasOwn(roster.people, me ?? '')) return undefined;
+  const sources = profileSources(profiles);
+  return sources.resolve(me) ?? sources.auto(me);
+}
+
 // In a room with a list of names, only your own profile shows its edit button. A convenience, not a lock: the rules
 // let anyone with the passcode edit any profile (README "Security model").
 async function editableHere(id) {
   if (!inRoom || !roster) return true;
   try {
-    return profileResolver(await store.listProfiles())(me) === id;
+    return (await myProfile()) === id;
   } catch (err) {
     handleError(err);
     return false;
@@ -477,16 +553,45 @@ function setMessage(prefix, status, error) {
 }
 const setEditMessage = (status, error) => setMessage('edit', status, error);
 
-// newName: the participant name for "Add my profile", so the name fallback above finds the new profile.
-async function renderEdit(id, newName = '') {
+// "Add my profile" (#/new/me): my one profile if I have it, else a new one under my own id, prefilled with my name.
+async function renderMine() {
+  let mine;
+  try {
+    mine = await myProfile();
+  } catch (err) {
+    const msg = handleError(err, 'Could not load profiles. Reload the page to try again.');
+    if (msg) showNotice(msg);
+    return;
+  }
+  if (!roster) { renderEdit(null); return; }
+  if (needsName()) { renderWho(); return; }
+  renderEdit(mine ?? null, roster.people[me], true);
+}
+
+// forMe: the person who picked their name is saving their own profile, so it is tagged with their participant id.
+async function renderEdit(id, newName = '', forMe = false) {
   const existing = id ? await loadProfile(id) : null;
   if (existing === undefined) return;
   if (id && !existing) { location.hash = '#/'; return; }
+  let mine = forMe;
+  if (existing && !mine && roster) {
+    try {
+      mine = (await myProfile()) === existing.id;
+    } catch (err) {
+      const msg = handleError(err, 'Could not load profiles. Reload the page to try again.');
+      if (msg) showNotice(msg);
+      return;
+    }
+  }
   editing?.pending.forEach((p) => URL.revokeObjectURL(p.preview));
   editing = {
-    id: existing?.id ?? store.newProfileId(),
+    id: existing?.id ?? ((mine && store.ownProfileId(me)) || store.newProfileId()),
     isNew: !existing,
     name: existing?.name,
+    // A tag that already names another participant stays: a hand link can make someone else's profile "mine", and
+    // re-tagging it would take it away from its owner.
+    participant: existing?.participant && Object.hasOwn(roster?.people ?? {}, existing.participant)
+      ? existing.participant : (mine ? me : existing?.participant),
     kept: [...(existing?.photos ?? [])],
     removed: [],
     pending: [],
@@ -550,7 +655,7 @@ $('edit-form').addEventListener('submit', async (e) => {
   save.disabled = true;
   const { kept, removed, pending } = editing;
   let { id } = editing;
-  const fields = { name, allergies, notes, color1: c1, color2: c2 };
+  const fields = { name, allergies, notes, color1: c1, color2: c2, participant: editing.participant };
   const uploaded = [];
   try {
     if (!id) {
@@ -592,7 +697,7 @@ async function drawWarning(id) {
   const before = profileResolver(profiles);
   const after = profileResolver(profiles.filter((p) => p.id !== id));
   const pid = Object.keys(roster.people).find((p) => before(p) === id && !after(p));
-  return pid ? `${roster.people[pid]} is in the draw; their Secret Snowflake will see "no profile yet" until they add a new one.` : '';
+  return pid ? `${roster.people[pid]} is in the draw; their Secret Snowflake will see "They haven't made a profile yet." until they add a new one.` : '';
 }
 
 $('edit-delete').addEventListener('click', async () => {
@@ -617,7 +722,8 @@ $('edit-delete').addEventListener('click', async () => {
   }
 });
 
-// Organizer screen. rows: [{ id, profileId, input }], one per person; saved and draw are the stored docs.
+// Organizer screen. rows: [{ id, profileId, input, pick }], one per person, profileId being the automatic link and pick
+// the hand link; saved, draw and links are the stored docs' contents.
 let org = null;
 const setOrgMessage = (status, error) => setMessage('org', status, error);
 const setDrawMessage = (status, error) => setMessage('draw', status, error);
@@ -631,8 +737,15 @@ function rowsList() {
   }
   return { people, profiles };
 }
-const listKey = ({ people, profiles }) => JSON.stringify([Object.entries(people).sort(), Object.entries(profiles).sort()]);
-const isDirty = () => !org.saved || listKey(rowsList()) !== listKey(org.saved);
+const entriesKey = (map) => JSON.stringify(Object.entries(map).sort());
+// Saving re-draws, so only names count as a change to the list. A profile linked since the last save is found by
+// name anyway, and is saved with the next list change.
+const namesChanged = () => !org.saved || entriesKey(rowsList().people) !== entriesKey(org.saved.people);
+const linksChanged = () => !org.saved || entriesKey(rowsList().profiles) !== entriesKey(org.saved.profiles);
+const drawIsCurrent = () => Boolean(org.saved) && org.draw?.participantsRev === org.saved.rev;
+// Hand links: participant id -> profile id or 'none', for the rows not on "Auto".
+const rowsLinks = () => Object.fromEntries(org.rows.filter((r) => r.pick.value).map((r) => [r.id, r.pick.value]));
+const handLinksChanged = () => entriesKey(rowsLinks()) !== entriesKey(org.links);
 
 function checkedList() {
   for (const [i, { input }] of org.rows.entries()) {
@@ -648,18 +761,43 @@ function checkedList() {
 }
 
 function relabelRows() {
-  org.rows.forEach(({ input, remove }, i) => {
+  org.rows.forEach(({ input, remove, pick }, i) => {
     input.ariaLabel = `Person ${i + 1} name`;
     remove.ariaLabel = `Remove person ${i + 1}`;
+    pick.ariaLabel = `Person ${i + 1} profile`;
+  });
+}
+
+// Profiles by name for the "Profile" dropdowns; a name used twice gets its last update date to tell them apart.
+function profileChoices(profiles) {
+  return [...profiles].sort((a, b) => byName(a.name, b.name)).map((p) => {
+    const twin = profiles.some((q) => q !== p && sameName(q.name, p.name));
+    const when = p.updatedAt?.toDate ? ` (updated ${formatDate(p.updatedAt)})` : '';
+    return { id: p.id, label: twin ? `${p.name.trim()}${when}` : p.name.trim() };
   });
 }
 
 function addOrgRow({ id, name, profileId }) {
   const input = el('input', { type: 'text', maxLength: 60, value: name, autocomplete: 'off' });
   const remove = el('button', { type: 'button', className: 'btn btn-danger btn-small', textContent: 'Remove' });
-  const row = { id, profileId, input, remove };
-  const li = el('li', {}, input, remove,
-    el('span', { className: 'hint', textContent: profileId ? 'Has a profile' : 'No profile yet' }));
+  const auto = org.choices.find((c) => c.id === profileId);
+  // A profile that "Auto" gives to another person on the list is theirs, so it is not offered.
+  const offered = org.choices.filter((c) => [undefined, id].includes(org.sources?.owner(c.id)));
+  const pick = el('select', {},
+    el('option', { value: '', textContent: auto ? `Auto: ${auto.label}` : 'Auto: no profile yet' }),
+    ...offered.map((c) => el('option', { value: c.id, textContent: c.label })),
+    el('option', { value: 'none', textContent: 'None (show no profile)' }));
+  const row = { id, profileId, input, remove, pick, stale: org.sources?.stale(id) ? org.links[id] : null };
+  pick.value = row.stale ? '' : org.links[id] ?? '';
+  const hint = el('span', { className: 'hint' });
+  row.showHint = () => {
+    hint.textContent = pick.value === 'none' ? 'No profile (None)' : (pick.value || profileId) ? 'Has a profile' : 'No profile yet';
+    const old = !pick.value && org.choices.find((c) => c.id === row.stale);
+    if (old) hint.textContent += `. The old link to "${old.label}" is ignored: that profile is someone else's.`;
+  };
+  row.showHint();
+  pick.addEventListener('change', row.showHint);
+  const li = el('li', {}, input, remove, pick, hint);
   remove.addEventListener('click', () => {
     org.rows = org.rows.filter((r) => r !== row);
     li.remove();
@@ -670,18 +808,13 @@ function addOrgRow({ id, name, profileId }) {
   $('org-people').append(li);
 }
 
-// Saved people first (an unlinked one gets the newest profile of the same name), then one row per remaining name,
-// linked to its newest profile. Other profiles of a name already on the list are left out (one profile per person).
+// Saved people first, each with their automatic profile (profileSources), then one row per remaining name, linked to
+// its newest profile. Other profiles of a name already on the list, and hand-linked ones, are left out (one profile
+// per person).
 function prefillRows(saved, profiles) {
-  const rows = saved
-    ? Object.entries(saved.people).map(([id, name]) => ({ id, name, profileId: existingLink(saved.profiles, id, profiles) }))
-    : [];
-  const linked = new Set(rows.map((r) => r.profileId).filter(Boolean));
-  for (const r of rows) {
-    if (r.profileId) continue;
-    r.profileId = profileNamed(profiles, r.name, linked)?.id;
-    if (r.profileId) linked.add(r.profileId);
-  }
+  const auto = saved && org.sources.autoOrName;
+  const rows = saved ? Object.entries(saved.people).map(([id, name]) => ({ id, name, profileId: auto(id) })) : [];
+  const linked = new Set([...rows.map((r) => r.profileId), ...Object.values(org.links)].filter(Boolean));
   for (const p of profiles) {
     if (rows.some((r) => sameName(r.name, p.name))) continue;
     const newest = profileNamed(profiles, p.name, linked);
@@ -694,24 +827,32 @@ function prefillRows(saved, profiles) {
 
 function renderDrawStatus() {
   const { saved, draw } = org;
-  const current = saved && draw?.participantsRev === saved.rev;
+  const current = drawIsCurrent();
   let text;
-  if (!saved) text = 'Save the list, then start the draw.';
-  else if (!draw) text = 'Draw not started yet.';
-  else if (!current) text = 'The list changed after the last draw, so nobody sees a match. Draw again.';
-  else text = `Draw done for ${Object.keys(saved.people).length} people.`;
-  if (saved && isDirty()) {
-    text += current ? ' You have unsaved changes: saving them hides everyone\'s match until you draw again.'
+  if (!saved) text = 'No list saved yet. "Save list and draw" saves the names and runs the draw.';
+  else if (current) text = `Draw done for ${Object.keys(saved.people).length} people.`;
+  else if (draw) text = 'The list changed after the last draw, so nobody sees a match. Tap "Run the draw".';
+  else text = 'The draw has not run, so nobody sees a match yet. Tap "Run the draw".';
+  if (saved && namesChanged() && entriesKey(rowsList().people) !== org.shownNames) {
+    text += current ? ' You have unsaved changes: saving them re-draws everyone\'s match.'
       : ' You have unsaved changes to the list.';
+  } else if (saved && namesChanged()) {
+    const added = org.rows.filter((r) => !Object.hasOwn(saved.people, r.id)).map((r) => r.input.value.trim());
+    text += ` Not on the list yet, from their profiles: ${added.join(', ')}. Remove them, or save to add them.`;
   }
   $('org-draw-status').textContent = text;
-  $('org-draw').textContent = draw ? 'Re-draw' : 'Start draw';
+  $('org-save').textContent = current ? 'Save list and re-draw' : 'Save list and draw';
+  $('org-draw').hidden = !saved;
+  $('org-draw').textContent = current ? 'Re-draw' : 'Run the draw';
+  linksSave.hidden = !handLinksChanged();
 }
 
 async function renderOrganizer() {
   showView('view-organizer');
   org = null;
   $('org-people').replaceChildren();
+  $('org-draw').hidden = true;
+  linksSave.hidden = true;
   setDrawMessage('', '');
   setOrgMessage('Loading…', '');
   let profiles;
@@ -725,10 +866,24 @@ async function renderOrganizer() {
     return;
   }
   roster = saved;
-  org = { saved, draw, rows: [] };
+  // A hand link to a profile deleted since shows as "Auto", and is dropped by the next links save. One to a profile
+  // that is someone else's also shows as "Auto", with a note, and counts as a change until a links save drops it.
+  const stored = Object.entries(handLinks).filter(([, v]) => v === 'none' || profiles.some((p) => p.id === v));
+  org = {
+    saved, draw, rows: [], links: Object.fromEntries(stored), choices: profileChoices(profiles),
+    sources: saved && profileSources(profiles, saved),
+  };
   prefillRows(saved, profiles).forEach(addOrgRow);
+  org.links = { ...rowsLinks(), ...Object.fromEntries(org.rows.filter((r) => r.stale).map((r) => [r.id, r.stale])) };
+  org.shownNames = entriesKey(rowsList().people);
   relabelRows();
-  setOrgMessage(saved ? '' : 'Names come from the profiles. Check them, add anyone missing, then save.', '');
+  let hint = '';
+  if (!saved) {
+    hint = profiles.length
+      ? 'These names come from the profiles. Change or remove any of them and add everyone missing, then save.'
+      : 'Type the name of everyone taking part under "Add a person", then save.';
+  }
+  setOrgMessage(hint, '');
   renderDrawStatus();
 }
 
@@ -741,18 +896,70 @@ function organizerCode(setMsg) {
   return code;
 }
 
-const storedRev = async (kind) => ((await (kind === 'draw' ? store.readDraw() : store.readParticipants()))?.rev ?? 0);
+const storedRev = async (kind) => ((await { draw: store.readDraw, participants: store.readParticipants, links: store.readLinks }[kind]())
+  ?.rev ?? 0);
 
 // Of two organizer writes at the same moment, the second is refused, not retried: the rules already see the first
 // one's rev (observed in the emulator, test/e2e-draw.mjs). A rev that moved during the write tells that from a wrong code.
-async function organizerError(err, kind, revAtStart, fallback) {
+async function organizerError(err, kind, revAtStart, fallback, race = ORGANIZER_RACE) {
   if (!api.isFirestoreDenied(err)) {
     console.error(err);
     return fallback;
   }
   const revNow = await storedRev(kind).catch(() => revAtStart);
-  return revNow !== revAtStart ? ORGANIZER_RACE : text.wrongOrganizer;
+  return revNow !== revAtStart ? race : text.wrongOrganizer;
 }
+
+// Draws on the saved list; returns { status } or { error }.
+async function runDraw(o, code, fallback, race) {
+  const before = o.draw?.rev ?? 0;
+  let revAtStart;
+  try {
+    revAtStart = await storedRev('draw');
+    o.draw = await store.writeDraw(code);
+  } catch (err) {
+    return { error: await organizerError(err, 'draw', revAtStart, fallback, race) };
+  }
+  return { status: o.draw.rev === before + 1 && o.draw.participantsRev === o.saved.rev ? DRAW_DONE
+    : 'Draw done, but someone else changed the list or the draw in the meantime. Reload this page to see the latest.' };
+}
+
+const setOrgBusy = (busy) => ['org-save', 'org-draw', 'org-links-save'].forEach((id) => { $(id).disabled = busy; });
+
+// Hand links are saved on their own (meta/links), so they never touch the list or the draw.
+const linksSave = el('button', {
+  type: 'button', id: 'org-links-save', className: 'btn btn-secondary btn-block', textContent: 'Save profile links', hidden: true,
+});
+$('org-status').before(linksSave);
+linksSave.addEventListener('click', async () => {
+  const o = org;
+  if (!o) return;
+  setDrawMessage('', '');
+  const code = organizerCode(setOrgMessage);
+  if (!code) return;
+  const links = rowsLinks();
+  setOrgBusy(true);
+  setOrgMessage('Saving profile links…', '');
+  let revAtStart;
+  try {
+    revAtStart = await storedRev('links');
+    await store.writeLinks(code, links);
+  } catch (err) {
+    const msg = api.isFirestoreDenied(err) && (await store.linksRulesMissing()) ? text.linksRulesOld
+      : await organizerError(err, 'links', revAtStart, 'Saving failed. Check your connection and try again.');
+    if (org === o) setOrgMessage('', msg);
+    return;
+  } finally {
+    setOrgBusy(false);
+  }
+  handLinks = links;
+  o.links = links;
+  o.rows.forEach((r) => { r.stale = null; r.showHint(); });
+  if (org === o) {
+    setOrgMessage('Profile links saved. Nobody\'s match changed.', '');
+    renderDrawStatus();
+  }
+});
 
 function addPerson() {
   if (!org) return;
@@ -774,64 +981,88 @@ $('org-add').addEventListener('keydown', (e) => {
 });
 $('org-people').addEventListener('input', () => renderDrawStatus());
 
-// A tab whose list is out of date still saves (the write re-reads the rev), replacing the newer list; a rev that
-// jumped by more than one shows that happened.
+// Saving the list runs the draw right after it, as a second write (the draw rules read the list as stored before the
+// request, backend.js signedWrite). A tab whose list is out of date still saves (the write re-reads the rev),
+// replacing the newer list; a rev that jumped by more than one shows that happened. Messages are dropped once the
+// organizer screen was left or re-opened (org replaced).
 $('org-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!org) return;
+  const o = org;
+  if (!o) return;
   setDrawMessage('', '');
   const { list, error, input } = checkedList();
   if (error) { setOrgMessage('', error); input?.focus(); return; }
   const code = organizerCode(setOrgMessage);
   if (!code) return;
-  const save = $('org-save');
-  save.disabled = true;
-  setOrgMessage('Saving…', '');
-  const before = org.saved?.rev ?? 0;
-  let revAtStart;
+  const current = drawIsCurrent();
+  const saveList = namesChanged() || linksChanged();
+  if (current && !namesChanged()) {
+    setOrgMessage('The names have not changed, so nothing was saved. To draw again, tap "Re-draw".', '');
+    return;
+  }
+  if (current && !window.confirm(LIST_CHANGE_WARNING)) return;
+  setOrgBusy(true);
   try {
-    revAtStart = await storedRev('participants');
-    org.saved = await store.writeParticipants(code, list);
-    roster = org.saved;
-    setOrgMessage(org.saved.rev === before + 1 ? 'Saved.'
-      : 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.', '');
-  } catch (err) {
-    setOrgMessage('', await organizerError(err, 'participants', revAtStart, 'Saving failed. Check your connection and try again.'));
+    if (saveList) {
+      setOrgMessage('Saving…', '');
+      const before = o.saved?.rev ?? 0;
+      let revAtStart;
+      try {
+        revAtStart = await storedRev('participants');
+        o.saved = await store.writeParticipants(code, list);
+      } catch (err) {
+        const msg = await organizerError(err, 'participants', revAtStart, 'Saving failed. Check your connection and try again.');
+        if (org === o) setOrgMessage('', msg);
+        return;
+      }
+      roster = o.saved;
+      if (org === o) {
+        setOrgMessage(o.saved.rev === before + 1 ? 'Saved.'
+          : 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.', '');
+      }
+    } else setOrgMessage('', '');
+    if (org === o) setDrawMessage('Drawing…', '');
+    const { status, error: drawError } = await runDraw(o, code, 'Check your connection, then tap "Run the draw".',
+      'Someone else (another tab or device) changed the list or ran the draw at the same moment. Reload this page, '
+      + 'then tap "Run the draw".');
+    if (org === o) setDrawMessage(status, drawError && `${DRAW_NOT_RUN} ${drawError}`);
   } finally {
-    save.disabled = false;
-    renderDrawStatus();
+    setOrgBusy(false);
+    if (org === o) renderDrawStatus();
   }
 });
 
 $('org-draw').addEventListener('click', async () => {
-  if (!org) return;
+  const o = org;
+  if (!o) return;
   setOrgMessage('', '');
-  if (isDirty()) { setDrawMessage('', 'Save the participant list first.'); return; }
+  if (namesChanged()) { setDrawMessage('', 'Save the participant list first.'); return; }
   const code = organizerCode(setDrawMessage);
   if (!code) return;
-  if (org.draw && !window.confirm(REDRAW_WARNING)) return;
-  const button = $('org-draw');
-  button.disabled = true;
+  if (drawIsCurrent() && !window.confirm(REDRAW_WARNING)) return;
+  setOrgBusy(true);
   setDrawMessage('Drawing…', '');
-  const before = org.draw?.rev ?? 0;
-  let revAtStart;
   try {
-    revAtStart = await storedRev('draw');
-    org.draw = await store.writeDraw(code);
-    setDrawMessage(org.draw.rev === before + 1 && org.draw.participantsRev === org.saved.rev
-      ? 'Draw done. Everyone can now see who they give to.'
-      : 'Draw done, but someone else changed the list or the draw in the meantime. Reload this page to see the latest.', '');
-  } catch (err) {
-    setDrawMessage('', await organizerError(err, 'draw', revAtStart, 'The draw failed. Check your connection and try again.'));
+    const { status, error } = await runDraw(o, code, 'The draw failed. Check your connection and try again.',
+      'The draw did not run: someone else (another tab or device) changed the list or ran the draw at the same moment. '
+      + 'Reload this page to see the latest, then try again.');
+    if (org === o) setDrawMessage(status, error);
   } finally {
-    button.disabled = false;
-    renderDrawStatus();
+    setOrgBusy(false);
+    if (org === o) renderDrawStatus();
   }
 });
 
-// The room-ready screen shows its passcode and code only once: leaving it in any way empties those fields. pagehide
-// covers a full navigation away, after which a phone's back/forward cache could otherwise restore them.
-const forgetCreated = () => ['s-link', 's-passcode', 's-org'].forEach((f) => { $(f).value = ''; });
+// A new room whose list or first draw did not save: { room, code, list, listSaved } while the room-ready screen
+// offers "Run the draw".
+let unfinishedRoom = null;
+// The room-ready screen shows its passcode and code only once: leaving it in any way empties those fields (and drops
+// the code kept for "Run the draw"). pagehide covers a full navigation away, after which a phone's back/forward cache
+// could otherwise restore them.
+const forgetCreated = () => {
+  unfinishedRoom = null;
+  ['s-link', 's-passcode', 's-org'].forEach((f) => { $(f).value = ''; });
+};
 window.addEventListener('pagehide', forgetCreated);
 
 function route() {
@@ -852,7 +1083,9 @@ function route() {
   else if (needsName()) renderWho();
   else if (view === 'p' && id) renderProfile(id);
   else if (view === 'edit' && id) renderEdit(id);
-  else if (view === 'new') renderEdit(null, id === 'me' ? roster?.people[me] : '');
+  // With a list, a person has one profile, so a typed #/new also opens theirs.
+  else if (view === 'new' && roster) renderMine();
+  else if (view === 'new') renderEdit(null);
   else renderList();
   $('main').focus({ preventScroll: false });
   window.scrollTo(0, 0);
@@ -885,7 +1118,48 @@ function createError(err) {
   return 'Could not start the room. Check your connection and try again.';
 }
 
-function showCreated(room, { name, passcode, code, listSaved }) {
+// Writes what the new room still lacks: its list (ids chosen once, so a retry saves the same people), then the first
+// draw, as two writes like the organizer screen. Returns whether both are done.
+async function finishRoom(unfinished) {
+  try {
+    if (!unfinished.listSaved) {
+      await api.writeRoomParticipants(unfinished.room, unfinished.code, unfinished.list);
+      unfinished.listSaved = true;
+    }
+    await api.writeRoomDraw(unfinished.room, unfinished.code);
+    return true;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
+const createdDrawStatus = el('p', { id: 'created-draw-status', className: 'msg' });
+createdDrawStatus.setAttribute('role', 'status');
+const createdRetry = el('button', { type: 'button', className: 'btn btn-secondary btn-block', textContent: 'Run the draw', hidden: true });
+$('created-warning').after(createdDrawStatus, createdRetry);
+
+function renderCreatedDraw(listSaved, drawn, status = '') {
+  $('created-warning').hidden = drawn;
+  $('created-warning').textContent = drawn ? '' : (listSaved ? ROOM_DRAW_MISSING : ROOM_LIST_MISSING);
+  createdRetry.hidden = drawn;
+  createdDrawStatus.textContent = drawn ? 'The names are saved and the draw is done: everyone sees their match after '
+    + 'picking their name.' : status;
+}
+
+createdRetry.addEventListener('click', async () => {
+  const unfinished = unfinishedRoom;
+  if (!unfinished) return;
+  createdRetry.disabled = true;
+  createdDrawStatus.textContent = 'Drawing…';
+  const drawn = await finishRoom(unfinished);
+  createdRetry.disabled = false;
+  if (unfinishedRoom !== unfinished) return;
+  if (drawn) unfinishedRoom = null;
+  renderCreatedDraw(unfinished.listSaved, drawn, 'Still not done. Check your connection and try again.');
+});
+
+function showCreated(room, { name, passcode, code }, unfinished, drawn) {
   const link = new URL(location.pathname, location.href);
   if (params.has('emulator')) link.searchParams.set('emulator', '');
   link.searchParams.set('r', room.r);
@@ -895,9 +1169,8 @@ function showCreated(room, { name, passcode, code, listSaved }) {
   $('s-org').value = code;
   document.querySelectorAll('button.copy').forEach((b) => { b.textContent = 'Copy'; });
   $('created-expiry').textContent = `This room closes on ${formatDate(room.expireAt)}.`;
-  $('created-warning').hidden = listSaved;
-  $('created-warning').textContent = listSaved ? '' : 'The room was started, but the list of names was not saved. '
-    + 'Open the room, then the Organizer screen, and save the names with your organizer\'s code.';
+  unfinishedRoom = drawn ? null : unfinished;
+  renderCreatedDraw(unfinished.listSaved, drawn);
   $('created-open').href = link.href;
   ['c-name', 'c-passcode', 'c-people', 'c-org'].forEach((f) => { $(f).value = ''; });
   showView('view-created');
@@ -923,16 +1196,11 @@ $('create-form').addEventListener('submit', async (e) => {
     api ??= await import('./backend.js');
     const r = newRoomId();
     const room = await api.createRoom(await roomKeysFor(r, passcode), code);
-    let listSaved = true;
-    try {
-      const entries = people.names.map((n) => [crypto.randomUUID().replaceAll('-', ''), n]);
-      await api.writeRoomParticipants(room, code, { people: Object.fromEntries(entries), profiles: {} });
-    } catch (err) {
-      console.error(err);
-      listSaved = false;
-    }
+    const entries = people.names.map((n) => [crypto.randomUUID().replaceAll('-', ''), n]);
+    const unfinished = { room, code, list: { people: Object.fromEntries(entries), profiles: {} }, listSaved: false };
+    const drawn = await finishRoom(unfinished);
     saveKeys({ r, group: room.group, photos: room.photos });
-    showCreated(room, { name, passcode, code, listSaved });
+    showCreated(room, { name, passcode, code }, unfinished, drawn);
   } catch (err) {
     setCreateMessage('', createError(err));
   } finally {

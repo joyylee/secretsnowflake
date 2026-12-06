@@ -25,11 +25,13 @@ service cloud.firestore {
 
     function validProfile(d, id) {
       let required = ['name', 'allergies', 'color1', 'color2', 'photos', 'updatedAt'];
-      // notes is optional so profiles saved before it existed, and older clients, stay valid.
-      return d.keys().hasOnly(required.concat(['notes'])) && d.keys().hasAll(required)
+      // notes and participant are optional so profiles saved before they existed, and older clients, stay valid.
+      // participant: the id of the participant who saved this profile as their own (honor system, like editing).
+      return d.keys().hasOnly(required.concat(['notes', 'participant'])) && d.keys().hasAll(required)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
         && d.allergies is string && d.allergies.size() <= 500
         && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+        && (!('participant' in d) || (d.participant is string && d.participant.matches('[A-Za-z0-9]{1,40}')))
         && isColor(d.color1) && isColor(d.color2)
         && d.photos is list && d.photos.size() <= 3
         && photoOk(d.photos, 0, id) && photoOk(d.photos, 1, id) && photoOk(d.photos, 2, id)
@@ -93,6 +95,21 @@ service cloud.firestore {
         && notSelf(a, ids, 20) && notSelf(a, ids, 21) && notSelf(a, ids, 22) && notSelf(a, ids, 23) && notSelf(a, ids, 24)
         && notSelf(a, ids, 25) && notSelf(a, ids, 26) && notSelf(a, ids, 27) && notSelf(a, ids, 28) && notSelf(a, ids, 29)
         && d.createdAt == request.time;
+    }
+
+    // links: participant id -> profile id, or 'none', set by hand on the organizer screen. A doc of its own, so
+    // changing a link does not bump the participants rev that the draw is tied to.
+    function validLinks(d) {
+      return d.keys().hasOnly(['links', 'rev', 'proof', 'updatedAt'])
+        && d.keys().hasAll(['links', 'rev', 'proof', 'updatedAt'])
+        && d.links is map && d.links.size() <= 30
+        && (d.links.size() == 0 || (idsOk(d.links.keys()) && idsOk(d.links.values())))
+        && d.updatedAt == request.time;
+    }
+
+    match /groups/{g}/meta/links {
+      allow read: if groupOk(g);
+      allow create, update: if groupOk(g) && organizerSigned('links') && validLinks(request.resource.data);
     }
 
     match /groups/{g}/meta/participants {

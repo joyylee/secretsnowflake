@@ -96,14 +96,25 @@ export function photoUrl(path) {
   return urlCache.get(path);
 }
 
-const profileFields = ({ name, allergies, notes, color1, color2, photos }) => ({
+const profileFields = ({ name, allergies, notes, participant, color1, color2, photos }) => ({
   name, allergies, color1, color2, photos, updatedAt: serverTimestamp(),
   // Sent only when filled in, so saves keep working against rules published before notes existed.
   ...(notes ? { notes } : {}),
+  ...(participant ? { participant } : {}),
 });
 
+// Rules published before the participant tag existed refuse it, so such a save is retried once without it.
+async function untaggedIfRefused(fields, write) {
+  try {
+    return await write(fields);
+  } catch (err) {
+    if (!fields.participant || !isFirestoreDenied(err)) throw err;
+    return write({ ...fields, participant: undefined });
+  }
+}
+
 export async function saveProfile(g, id, fields) {
-  await setDoc(doc(profilesOf(g), id), profileFields(fields));
+  await untaggedIfRefused(fields, (f) => setDoc(doc(profilesOf(g), id), profileFields(f)));
 }
 
 // The doc goes first: rules published before deletes were allowed refuse it, and then nothing is lost. Photos are
@@ -129,6 +140,9 @@ export const readParticipants = (g) => readMeta(metaRef(g, 'participants'));
 // { assignments: {giverId: receiverId}, participantsRev, drawId, rev, ... } or null before the first draw.
 // It belongs to the current list only while participantsRev equals the participants doc's rev.
 export const readDraw = (g) => readMeta(metaRef(g, 'draw'));
+// { links: {participantId: profileId | 'none'}, rev, ... } or null: the organizer's hand links. A doc of its own, so
+// changing one does not touch the participants rev the draw is tied to.
+export const readLinks = (g) => readMeta(metaRef(g, 'links'));
 
 // The rules accept exactly the next rev, signed with ORG. A denied write means a wrong organizer code, or another
 // organizer write to the same doc committed first: the transaction is not retried then, because the rules already
@@ -164,6 +178,12 @@ export const writeParticipants = async (g, orgCode, list) => signedWrite(
 
 export const writeDraw = async (g, orgCode) => signedWrite(
   metaRef(g, 'draw'), await organizerKey(orgCode), (tx) => drawFields(tx, metaRef(g, 'participants')),
+);
+
+const linksFields = (links) => ({ links, updatedAt: serverTimestamp() });
+
+export const writeLinks = async (g, orgCode, links) => signedWrite(
+  metaRef(g, 'links'), await organizerKey(orgCode), () => linksFields(links),
 );
 
 // Rooms (firestore-rooms.rules, (default) database). A room handle is { r, group, photos, expireAt, n } from
@@ -226,24 +246,25 @@ export const getRoomProfile = (room, id) => readProfile(doc(roomProfilesOf(room.
 // Profile ids come from the room counter (p1..p20), so the id is known only after this commits; the profile is
 // created without photos, which go into its fixed slots (roomPhotoPath) and are saved with saveRoomProfile.
 export async function createRoomProfile(room, fields) {
-  return runTransaction(roomsDb, async (tx) => {
+  return untaggedIfRefused(fields, (f) => runTransaction(roomsDb, async (tx) => {
     const snap = await tx.get(roomRef(room.group));
     const n = snap.data().n + 1;
     const id = `p${n}`;
     tx.update(roomRef(room.group), { n });
-    tx.set(doc(roomProfilesOf(room.group), id), { ...profileFields({ ...fields, photos: [] }), expireAt: room.expireAt });
+    tx.set(doc(roomProfilesOf(room.group), id), { ...profileFields({ ...f, photos: [] }), expireAt: room.expireAt });
     return id;
-  });
+  }));
 }
 
 export async function saveRoomProfile(room, id, fields) {
-  await setDoc(doc(roomProfilesOf(room.group), id), { ...profileFields(fields), expireAt: room.expireAt });
+  await untaggedIfRefused(fields, (f) => setDoc(doc(roomProfilesOf(room.group), id), { ...profileFields(f), expireAt: room.expireAt }));
 }
 
 export const deleteRoomProfile = (room, id) => deleteProfileAt(doc(roomProfilesOf(room.group), id));
 
 export const readRoomParticipants = (room) => readMeta(roomMetaRef(room.group, 'participants'));
 export const readRoomDraw = (room) => readMeta(roomMetaRef(room.group, 'draw'));
+export const readRoomLinks = (room) => readMeta(roomMetaRef(room.group, 'links'));
 
 export const writeRoomParticipants = async (room, orgCode, list) => signedWrite(
   roomMetaRef(room.group, 'participants'), await roomOrganizerKey(room.r, orgCode),
@@ -253,4 +274,8 @@ export const writeRoomParticipants = async (room, orgCode, list) => signedWrite(
 export const writeRoomDraw = async (room, orgCode) => signedWrite(
   roomMetaRef(room.group, 'draw'), await roomOrganizerKey(room.r, orgCode),
   async (tx) => ({ ...(await drawFields(tx, roomMetaRef(room.group, 'participants'))), expireAt: room.expireAt }),
+);
+
+export const writeRoomLinks = async (room, orgCode, links) => signedWrite(
+  roomMetaRef(room.group, 'links'), await roomOrganizerKey(room.r, orgCode), () => ({ ...linksFields(links), expireAt: room.expireAt }),
 );

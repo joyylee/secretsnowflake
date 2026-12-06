@@ -55,10 +55,10 @@ export function startEnv({
 // The Firestore emulator takes one ruleset per project (firebase-tools 15.38.1 lib/emulator/firestoreEmulator.js:94)
 // and warns "does not support multiple databases yet" for a multi-database firebase.json (controller.js:479), so the rooms suites load firestore-rooms.rules on their
 // own, into (default), which is where rooms live in production too. storage.rules is the same file as above.
-export function startRoomsEnv({ legacyPhotos = sha256Hex(`unused-${Math.random()}`) } = {}) {
+export function startRoomsEnv({ legacyPhotos = sha256Hex(`unused-${Math.random()}`), editFirestoreRules = (src) => src } = {}) {
   return initializeTestEnvironment({
     projectId: 'demo-secretsnowflake',
-    firestore: { rules: read('firestore-rooms.rules'), ...FIRESTORE },
+    firestore: { rules: editFirestoreRules(read('firestore-rooms.rules')), ...FIRESTORE },
     storage: { rules: rulesWith('storage.rules', { [PHOTOS_PLACEHOLDER]: legacyPhotos }), ...STORAGE },
   });
 }
