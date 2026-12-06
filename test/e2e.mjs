@@ -18,7 +18,7 @@ page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const shot = async (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const step = (msg) => console.log(`ok - ${msg}`);
 const storedKeys = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('snowflake.keys')));
-const INK = 'rgb(46, 47, 102)';
+const INK = 'rgb(58, 35, 32)';
 const starsIn = (selector) => page.$$eval(`${selector} svg.star path`, (paths) => paths.map((p) => ({ fill: p.getAttribute('fill'), stroke: getComputedStyle(p).stroke })));
 const backendCalls = () => requests.filter((u) => /:(8080|9199)\/|gstatic\.com\/firebasejs/.test(u));
 
@@ -62,9 +62,9 @@ assert.notEqual(keys.group, keys.photos);
 step('right passcode opens the list and keeps the two derived keys in sessionStorage');
 
 await page.getByRole('link', { name: 'Add profile' }).click();
-assert.equal(await page.getByLabel('Color 1 hex').inputValue(), '#898ac4');
-assert.equal(await page.getByLabel('Color 2 hex').inputValue(), '#c0c9ee');
-step('new profile form defaults to the palette colors #898ac4 and #c0c9ee');
+assert.equal(await page.getByLabel('Color 1 hex').inputValue(), '#c56b3d');
+assert.equal(await page.getByLabel('Color 2 hex').inputValue(), '#ceab79');
+step('new profile form defaults to the palette colors #c56b3d and #ceab79');
 const formOrder = await page.$$eval('#edit-form > label, #edit-form > fieldset > legend',
   (nodes) => nodes.map((n) => n.firstChild.textContent.trim()));
 assert.deepEqual(formOrder, ['Name', 'Two favorite colors', 'Allergies? Dietary restrictions?', 'Anything else?', 'Photos']);

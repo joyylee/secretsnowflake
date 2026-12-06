@@ -7,7 +7,7 @@ First-time setup: see [SETUP.md](SETUP.md).
 ## File layout
 
 - `index.html`: markup for the gate, list, profile, edit form, and photo lightbox
-- `css/styles.css`: stationery theme (ink on cream, boxy library-card profiles with a solid periwinkle band, favorite colors as outlined sparkle stars, washi-taped photo prints), mobile first (360 px and up)
+- `css/styles.css`: stationery theme (brown ink on cream boxes over a buffalo check in the wool photo colours (grey, straw, brick, burnt orange) with a faint twill, rounded library-card profiles with a check band, favorite colors as outlined sparkle stars, check washi-taped photo prints, check-framed lightbox), mobile first (360 px and up)
 - `fonts/`: the self-hosted heading font with its license file (see Fonts below)
 - `js/app.js`: gate, routing (`#/`, `#/p/<id>`, `#/edit/<id>`, `#/new`), and views
 - `js/passcode.js`: derives the two keys (below) via `crypto.subtle` and keeps them in `sessionStorage`

@@ -273,8 +273,8 @@ async function renderEdit(id) {
   $('f-name').value = existing?.name ?? '';
   $('f-allergies').value = existing?.allergies ?? '';
   $('f-notes').value = existing?.notes ?? '';
-  color1.set(existing?.color1 ?? '#898ac4');
-  color2.set(existing?.color2 ?? '#c0c9ee');
+  color1.set(existing?.color1 ?? '#c56b3d');
+  color2.set(existing?.color2 ?? '#ceab79');
   $('edit-intro').hidden = Boolean(existing);
   setEditMessage('', '');
   renderThumbs();
