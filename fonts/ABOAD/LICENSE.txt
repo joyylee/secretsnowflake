@@ -1,0 +1,19 @@
+A Butterfly On a Daffodil
+Author: FancyFrenzy
+Source: https://www.dafont.com/abutterflyonadaffodil.font
+Download: https://dl.dafont.com/dl/?f=abutterflyonadaffodil (fetched 2026-12-06; zip sha256 e7d9adfa9165369860985faca4bd7a137dc809dd27dab5055210356d53ac95ae)
+dafont license label: 100% Free
+
+Author's note, quoted from the source page:
+
+  Free for all use but please don't abuse this free gift.
+  (Also if you manage to make any money with the help of this font I expect a donation thank you.)
+
+  Please Contact me if you want to use this font for big commercial projects.
+
+  Donations are very much appreciated. : )
+
+Files:
+- AButterflyOnaDaffodil.ttf: unmodified, as shipped in the zip (sha256 4481e00631e6b3c1a344f70bedd445ad09a7db9bf27e5cddf4ab0db700c87e5c).
+  Its name table says "Created by MyScriptFont.com".
+- AButterflyOnaDaffodil.woff2: the same font recompressed to WOFF2 with wawoff2 2.0.1 (npm); same 143 glyphs and cmap.

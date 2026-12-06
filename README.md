@@ -81,11 +81,11 @@ Known limits:
 
 ## Fonts
 
-All three families are under the SIL Open Font License 1.1 and are served from `fonts/`; the site makes no request to Google Fonts. Files were downloaded once, unmodified, from the Google Fonts project repositories:
+All fonts are served from `fonts/`; the site makes no request to Google Fonts or dafont.
 
-- Pinyon Script (names and headings): `fonts/PinyonScript/PinyonScript-Regular.woff2` and `OFL.txt` from https://github.com/googlefonts/Pinyon/blob/91d502f/fonts/webfonts/PinyonScript-Regular.woff2 and https://github.com/googlefonts/Pinyon/blob/91d502f/OFL.txt (the source google/fonts `ofl/pinyonscript` points to).
-- Courier Prime (labels): `fonts/CourierPrime/CourierPrime-Regular.ttf`, `CourierPrime-Bold.ttf` and `OFL.txt` from https://github.com/googlefonts/CourierPrime/blob/7fd585a/fonts/ttf/ and https://github.com/googlefonts/CourierPrime/blob/7fd585a/OFL.txt. The project publishes no woff2, so the official TTFs are used.
-- Atkinson Hyperlegible (body text and inputs): `fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.woff2`, `AtkinsonHyperlegible-Bold.woff2` and `OFL.txt` from https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/fonts/webfonts/ and https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/OFL.txt.
+- A Butterfly On a Daffodil by FancyFrenzy (headings and names): `fonts/ABOAD/AButterflyOnaDaffodil.ttf`, unmodified from https://dl.dafont.com/dl/?f=abutterflyonadaffodil, plus `AButterflyOnaDaffodil.woff2`, the same font recompressed with wawoff2 2.0.1. Source page and license note: https://www.dafont.com/abutterflyonadaffodil.font ("100% Free"; the author's note is quoted in `fonts/ABOAD/LICENSE.txt`). The font draws only basic Latin (no `"`, `^`, `_` or `` ` ``) plus a few symbols, and maps its accented letters to blank glyphs, so its `@font-face` has a `unicode-range` of the drawn glyphs. Accented letters, the curly apostrophe and non-Latin scripts fall back to Atkinson Hyperlegible scaled to 82% ("Hand Fallback"), then the system `cursive` font.
+- Courier Prime (labels), SIL Open Font License 1.1: `fonts/CourierPrime/CourierPrime-Regular.ttf`, `CourierPrime-Bold.ttf` and `OFL.txt` from https://github.com/googlefonts/CourierPrime/blob/7fd585a/fonts/ttf/ and https://github.com/googlefonts/CourierPrime/blob/7fd585a/OFL.txt. The project publishes no woff2, so the official TTFs are used.
+- Atkinson Hyperlegible (body text and inputs), SIL Open Font License 1.1: `fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.woff2`, `AtkinsonHyperlegible-Bold.woff2` and `OFL.txt` from https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/fonts/webfonts/ and https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/OFL.txt.
 
 ## Rules syntax references
 
