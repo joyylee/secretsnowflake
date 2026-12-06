@@ -210,6 +210,16 @@ const color2 = bindColorPair($('f-color2-pick'), $('f-color2-hex'), $('f-color2-
 
 let editing = null;
 
+const addPhotos = document.querySelector('label[for="f-photos"]');
+const photoLimit = el('p', { id: 'photo-limit', className: 'msg muted', hidden: true });
+addPhotos.after(photoLimit);
+const photoCount = () => editing.kept.length + editing.pending.length;
+// Profiles saved under the old 12-photo limit can still hold more; the owner trims them before saving.
+const overLimit = (count) => `This profile has ${count} photos, more than the ${api.MAX_PHOTOS} now allowed. `
+  + `Remove ${count - api.MAX_PHOTOS} to save it.`;
+const overLimitRefused = (count) => `Not saved: up to ${api.MAX_PHOTOS} photos per profile. `
+  + `Remove ${count - api.MAX_PHOTOS} first.`;
+
 function renderThumbs() {
   const items = [
     ...editing.kept.map((path, i) => ({ node: photoImg(path, `Photo ${i + 1}`, 'thumb'), remove: () => {
@@ -230,6 +240,12 @@ function renderThumbs() {
       ariaLabel: `Remove photo ${i + 1}`,
       onclick: () => { remove(); renderThumbs(); },
     }))));
+  const count = photoCount();
+  const full = count >= api.MAX_PHOTOS;
+  $('f-photos').disabled = full;
+  addPhotos.hidden = full;
+  photoLimit.hidden = !full;
+  photoLimit.textContent = count > api.MAX_PHOTOS ? overLimit(count) : `Up to ${api.MAX_PHOTOS} photos. Remove one to add another.`;
 }
 
 function setEditMessage(status, error) {
@@ -258,6 +274,7 @@ async function renderEdit(id) {
   $('f-notes').value = existing?.notes ?? '';
   color1.set(existing?.color1 ?? '#8b162b');
   color2.set(existing?.color2 ?? '#bad2e8');
+  addPhotos.closest('fieldset').querySelector('legend .hint').textContent = `(up to ${api.MAX_PHOTOS})`;
   setEditMessage('', '');
   renderThumbs();
 }
@@ -265,7 +282,7 @@ async function renderEdit(id) {
 $('f-photos').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
-  const room = api.MAX_PHOTOS - editing.kept.length - editing.pending.length;
+  const room = api.MAX_PHOTOS - photoCount();
   const accepted = files.slice(0, Math.max(0, room));
   const skipped = [];
   for (const [i, file] of accepted.entries()) {
@@ -280,7 +297,8 @@ $('f-photos').addEventListener('change', async (e) => {
   }
   renderThumbs();
   const problems = [];
-  if (files.length > accepted.length) problems.push(`Only ${api.MAX_PHOTOS} photos fit; extra ones were skipped.`);
+  const extra = files.length - accepted.length;
+  if (extra) problems.push(`Up to ${api.MAX_PHOTOS} photos per profile: ${extra} extra ${extra === 1 ? 'photo was' : 'photos were'} skipped.`);
   if (skipped.length) problems.push(`Could not read: ${skipped.join(', ')}. Try a JPEG or a screenshot of the photo instead.`);
   setEditMessage('', problems.join(' '));
 });
@@ -298,6 +316,7 @@ $('edit-form').addEventListener('submit', async (e) => {
     (c1 ? $('f-color2-hex') : $('f-color1-hex')).focus();
     return;
   }
+  if (photoCount() > api.MAX_PHOTOS) { setEditMessage('', overLimitRefused(photoCount())); return; }
 
   const save = $('edit-save');
   save.disabled = true;

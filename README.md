@@ -8,7 +8,7 @@ First-time setup: see [SETUP.md](SETUP.md).
 
 - `index.html`: markup for the gate, list, profile, edit form, and photo lightbox
 - `css/styles.css`: stationery theme (rose gingham on latte, library-card profiles with an arctic gingham band, favorite colors as outlined sparkle stars, washi-taped photo prints), mobile first (360 px and up)
-- `fonts/`: self-hosted fonts, each family folder with its license file (`OFL.txt`, or `LICENSE.txt` for ABOAD; see Fonts below)
+- `fonts/`: the self-hosted heading font with its license file (see Fonts below)
 - `js/app.js`: gate, routing (`#/`, `#/p/<id>`, `#/edit/<id>`, `#/new`), and views
 - `js/passcode.js`: derives the two keys (below) via `crypto.subtle` and keeps them in `sessionStorage`
 - `js/backend.js`: all Firestore and Storage calls; loaded with `import()` only after the gate
@@ -81,11 +81,10 @@ Known limits:
 
 ## Fonts
 
-All fonts are served from `fonts/`; the site makes no request to Google Fonts or dafont.
+- Berky by Banana Jim (headings and names): `fonts/Berky/BERKY.ttf`, unmodified from https://dl.dafont.com/dl/?f=berky, plus `BERKY.woff2`, the same font recompressed with wawoff2 2.0.1. Source page: https://www.dafont.com/berky.font ("Free for personal use"; the author's note and file hashes are in `fonts/Berky/LICENSE.txt`). The font draws basic Latin letters, digits and most ASCII punctuation (not `"`, `&`, `[`, `]`, `^`, `_`, `` ` ``, `{`, `|`, `}`), and maps its accented letters to blank glyphs, so its `@font-face` has a `unicode-range` of the drawn glyphs. Everything else falls back to an installed Helvetica Neue, Helvetica or Arial scaled to 82% ("Hand Fallback", `local()` only), then the body stack.
+- Everything else (body, labels, inputs, buttons) uses the system stack `"Helvetica Neue", Helvetica, Arial, sans-serif`. Helvetica is a commercial font, so no font file is shipped for it. Apple devices have Helvetica Neue; Windows has Arial; Android usually has neither and shows its default sans-serif (Roboto).
 
-- A Butterfly On a Daffodil by FancyFrenzy (headings and names): `fonts/ABOAD/AButterflyOnaDaffodil.ttf`, unmodified from https://dl.dafont.com/dl/?f=abutterflyonadaffodil, plus `AButterflyOnaDaffodil.woff2`, the same font recompressed with wawoff2 2.0.1. Source page and license note: https://www.dafont.com/abutterflyonadaffodil.font ("100% Free"; the author's note is quoted in `fonts/ABOAD/LICENSE.txt`). The font draws only basic Latin (no `"`, `^`, `_` or `` ` ``) plus a few symbols, and maps its accented letters to blank glyphs, so its `@font-face` has a `unicode-range` of the drawn glyphs. Accented letters, the curly apostrophe and non-Latin scripts fall back to Atkinson Hyperlegible scaled to 82% ("Hand Fallback"), then the system `cursive` font.
-- Courier Prime (labels), SIL Open Font License 1.1: `fonts/CourierPrime/CourierPrime-Regular.ttf`, `CourierPrime-Bold.ttf` and `OFL.txt` from https://github.com/googlefonts/CourierPrime/blob/7fd585a/fonts/ttf/ and https://github.com/googlefonts/CourierPrime/blob/7fd585a/OFL.txt. The project publishes no woff2, so the official TTFs are used.
-- Atkinson Hyperlegible (body text and inputs), SIL Open Font License 1.1: `fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.woff2`, `AtkinsonHyperlegible-Bold.woff2` and `OFL.txt` from https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/fonts/webfonts/ and https://github.com/googlefonts/atkinson-hyperlegible/blob/1cb3116/OFL.txt.
+The site makes no font request to Google Fonts, dafont or any other host.
 
 ## Rules syntax references
 

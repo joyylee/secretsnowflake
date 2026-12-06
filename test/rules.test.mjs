@@ -103,7 +103,8 @@ const badShapes = {
   'color not hex': { color2: '#gggggg' },
   'color with suffix': { color2: '#aabbcc; x' },
   'photos not list': { photos: 'photos/x.jpg' },
-  'too many photos': { photos: Array.from({ length: 13 }, (_, i) => `photos/${S}/${ID}/p${i}.jpg`) },
+  'too many photos (4)': { photos: Array.from({ length: 4 }, (_, i) => `photos/${S}/${ID}/p${i}.jpg`) },
+  'bad path in the last slot': { photos: [`photos/${S}/${ID}/p0.jpg`, `photos/${S}/${ID}/p1.jpg`, `photos/${S}/other/p2.jpg`] },
   'photo from another group': { photos: [`photos/${WRONG_S}/${ID}/p1.jpg`] },
   'photo under the Firestore key': { photos: [`photos/${G}/${ID}/p1.jpg`] },
   'photo from another profile': { photos: [`photos/${S}/other/p1.jpg`] },
@@ -121,8 +122,8 @@ for (const [label, overrides] of Object.entries(badShapes)) {
   });
 }
 
-test('firestore: 12 valid photos allowed', async () => {
-  const photos = Array.from({ length: 12 }, (_, i) => `photos/${S}/${ID}/p${i}.jpg`);
+test('firestore: 3 valid photos allowed', async () => {
+  const photos = Array.from({ length: 3 }, (_, i) => `photos/${S}/${ID}/p${i}.jpg`);
   await assertSucceeds(profileRef(G).set(profile({ photos })));
 });
 

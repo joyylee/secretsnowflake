@@ -1,0 +1,15 @@
+Berky
+Author: Banana Jim
+Source: https://www.dafont.com/berky.font
+Download: https://dl.dafont.com/dl/?f=berky (fetched 2026-12-06; zip sha256 0b8364e48e71207b0b9d464450ec1eac4d7e387e5dcd64d34984f3085aed8ca1)
+dafont license label: Free for personal use
+
+Author's note, quoted from the source page:
+
+  MY BUDDY BERKY WOULD LIKE YOU TO DOWNLOAD THIS THANKS:)
+
+Files:
+- BERKY.ttf: unmodified, as shipped in the zip (sha256 725ec1e01fdcfd2197cc3a6897f52a7220d81628d19ad3503f8353934d27e138).
+  Its name table says "Created by MyScriptFont.com".
+- BERKY.woff2: the same font recompressed to WOFF2 with wawoff2 2.0.1 (npm); same 143 glyphs and cmap
+  (sha256 55a7f16b3e371d9aa48b01989f92462c4cbd3c60a1ce03225920350c1d48bb5d).

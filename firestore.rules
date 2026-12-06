@@ -31,13 +31,8 @@ service cloud.firestore {
         && d.allergies is string && d.allergies.size() <= 500
         && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
         && isColor(d.color1) && isColor(d.color2)
-        && d.photos is list && d.photos.size() <= 12
-        && photoOk(d.photos, 0, id) && photoOk(d.photos, 1, id)
-        && photoOk(d.photos, 2, id) && photoOk(d.photos, 3, id)
-        && photoOk(d.photos, 4, id) && photoOk(d.photos, 5, id)
-        && photoOk(d.photos, 6, id) && photoOk(d.photos, 7, id)
-        && photoOk(d.photos, 8, id) && photoOk(d.photos, 9, id)
-        && photoOk(d.photos, 10, id) && photoOk(d.photos, 11, id)
+        && d.photos is list && d.photos.size() <= 3
+        && photoOk(d.photos, 0, id) && photoOk(d.photos, 1, id) && photoOk(d.photos, 2, id)
         && d.updatedAt == request.time;
     }
 

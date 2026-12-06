@@ -23,7 +23,7 @@ if (useEmulator) {
   connectStorageEmulator(storage, '127.0.0.1', 9199);
 }
 
-export const MAX_PHOTOS = 12;
+export const MAX_PHOTOS = 3;
 export const isFirestoreDenied = (err) => err?.code === 'permission-denied';
 export const isStorageDenied = (err) => err?.code === 'storage/unauthorized';
 

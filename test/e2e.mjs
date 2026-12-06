@@ -167,6 +167,87 @@ await page.getByRole('link', { name: 'Back to everyone' }).click();
 await page.waitForFunction(() => document.querySelectorAll('.card').length === 1 && !document.querySelector('.card-notes'));
 step('clearing the note removes the notes key; profile and card render without it');
 
+// A profile saved under the old 12-photo rules: it must still display, and its owner can trim it to 3.
+const OVER = 'noel5';
+const overPaths = Array.from({ length: 5 }, (_, i) => `photos/${keys.photos}/${OVER}/old${i}.jpg`);
+// Must match the emulator storageBucket in js/backend.js; rules-unit-testing defaults to gs://<projectId>.
+const BUCKET = 'gs://demo-secretsnowflake.appspot.com';
+const asAdmin = async (fn) => {
+  const env = await startEnv(keysFor(PASSCODE));
+  let result;
+  try { await env.withSecurityRulesDisabled(async (c) => { result = await fn(c); }); } finally { await env.cleanup(); }
+  return result;
+};
+await asAdmin(async (c) => {
+  for (const p of overPaths) await c.storage(BUCKET).ref(p).put(new Uint8Array(small), { contentType: 'image/jpeg' });
+  await c.firestore().collection('groups').doc(keys.group).collection('profiles').doc(OVER)
+    .set({ name: 'Noel', allergies: '', color1: '#8b162b', color2: '#bad2e8', photos: overPaths, updatedAt: new Date() });
+});
+const savedPhotos = (id) => page.evaluate(async ([g, pid]) => {
+  const api = await import('./js/backend.js');
+  return (await api.getProfile(g, pid)).photos;
+}, [keys.group, id]);
+const addPhotosButton = page.locator('label[for="f-photos"]');
+await page.evaluate((id) => { location.hash = `#/p/${id}`; }, OVER);
+await page.getByRole('heading', { name: 'Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#gallery img[src]').length === 5);
+step('a legacy profile with 5 photos still shows all 5');
+
+await page.getByRole('link', { name: 'Edit this profile' }).click();
+await page.getByRole('heading', { name: 'Edit Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#edit-photos img').length === 5);
+assert.equal(await page.locator('#view-edit legend .hint').textContent(), '(up to 3)');
+assert.equal(await addPhotosButton.isHidden(), true);
+assert.equal(await page.locator('#f-photos').isDisabled(), true);
+assert.equal(await page.locator('#photo-limit').textContent(), 'This profile has 5 photos, more than the 3 now allowed. Remove 2 to save it.');
+await page.getByRole('button', { name: 'Save profile' }).click();
+await page.locator('#edit-error').getByText('Not saved: up to 3 photos per profile. Remove 2 first.').waitFor();
+assert.equal(await page.getByRole('heading', { name: 'Edit Noel' }).count(), 1);
+assert.deepEqual(await savedPhotos(OVER), overPaths);
+await shot('10-photo-limit-over');
+step('editing it: add button hidden, Save with 5 photos is refused with "Up to 3 photos" and the reason');
+
+await page.getByRole('button', { name: 'Remove photo 1' }).click();
+await page.getByRole('button', { name: 'Remove photo 1' }).click();
+assert.equal(await page.locator('#edit-photos img').count(), 3);
+assert.equal(await addPhotosButton.isHidden(), true);
+assert.equal(await page.locator('#photo-limit').textContent(), 'Up to 3 photos. Remove one to add another.');
+await page.getByRole('button', { name: 'Save profile' }).click();
+await page.getByRole('heading', { name: 'Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#gallery img').length === 3);
+assert.deepEqual(await savedPhotos(OVER), overPaths.slice(2));
+const removedGone = await asAdmin(async (c) => Promise.all(overPaths.slice(0, 2).map((p) => c.storage(BUCKET).ref(p).getMetadata().then(() => false, (e) => e.code === 'storage/object-not-found'))));
+assert.deepEqual(removedGone, [true, true]);
+step('removing 2 photos lets it save with 3; the removed files are deleted');
+
+await page.getByRole('link', { name: 'Edit this profile' }).click();
+await page.getByRole('heading', { name: 'Edit Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#edit-photos img').length === 3);
+await page.getByRole('button', { name: 'Remove photo 3' }).click();
+assert.equal(await addPhotosButton.isVisible(), true);
+assert.equal(await page.locator('#photo-limit').isHidden(), true);
+await page.locator('#f-photos').setInputFiles(['a', 'b', 'c'].map((n) => ({ name: `${n}.jpg`, mimeType: 'image/jpeg', buffer: small })));
+await page.locator('#edit-error').getByText('Up to 3 photos per profile: 2 extra photos were skipped.').waitFor();
+assert.equal(await page.locator('#edit-photos img').count(), 3);
+assert.equal(await addPhotosButton.isHidden(), true);
+await shot('11-photo-limit-full');
+await page.getByRole('button', { name: 'Save profile' }).click();
+await page.getByRole('heading', { name: 'Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#gallery img').length === 3);
+assert.equal((await savedPhotos(OVER)).length, 3);
+step('picking 3 photos into 1 free slot keeps 1, says "Up to 3 photos" and hides the add button');
+
+const fourthPhoto = await page.evaluate(async ([g, s, id]) => {
+  const api = await import('./js/backend.js');
+  const photos = Array.from({ length: 4 }, (_, i) => `photos/${s}/${id}/x${i}.jpg`);
+  return api.saveProfile(g, id, { name: 'Noel', allergies: '', notes: '', color1: '#8b162b', color2: '#bad2e8', photos })
+    .then(() => 'saved', (e) => e.code);
+}, [keys.group, keys.photos, OVER]);
+assert.equal(fourthPhoto, 'permission-denied');
+step('the emulator rules refuse a direct save with 4 photos');
+await page.getByRole('link', { name: 'Back to everyone' }).click();
+await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+
 await page.reload();
 await page.getByRole('heading', { name: 'Everyone' }).waitFor();
 step('reload keeps you in without asking again');

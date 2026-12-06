@@ -26,4 +26,6 @@
 
 **After updating the site, re-publish `firestore.rules`.** When a new version of the site changes `firestore.rules` (for example the optional "Anything else?" field, `notes`), repeat step 8 for the Firestore rules on the `secretsnowflake` database with the same passcode and photos hashes. Until you do, saving a profile with something in "Anything else?" shows "Saving was refused"; profiles with that box empty still save.
 
+The 3-photo limit is also in `firestore.rules`. The site already stops at 3 photos, but only the re-published rules enforce the limit on the server; until then the old rules accept up to 12. Profiles that already have more than 3 photos still display. Their owner is asked to remove photos down to 3 before the profile can be saved again.
+
 To change the passcode later, repeat steps 7 and 8. Old profiles and photos stay under the old hashes and are no longer visible.

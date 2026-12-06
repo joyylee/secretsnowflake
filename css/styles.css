@@ -1,43 +1,18 @@
 @font-face {
-  font-family: "A Butterfly On a Daffodil";
-  src: url("../fonts/ABOAD/AButterflyOnaDaffodil.woff2") format("woff2"),
-       url("../fonts/ABOAD/AButterflyOnaDaffodil.ttf") format("truetype");
+  font-family: "Berky";
+  src: url("../fonts/Berky/BERKY.woff2") format("woff2"),
+       url("../fonts/Berky/BERKY.ttf") format("truetype");
   font-weight: 400;
-  /* Only codepoints with drawn glyphs: the font maps its accented letters to blank outlines, which would hide them. */
-  unicode-range: U+20-21, U+23-5D, U+61-7E, U+A3, U+A7, U+AB, U+BB, U+119, U+201C, U+201E, U+2022, U+20AC;
+  /* Only codepoints with drawn glyphs: the font maps its accented letters and & [ ] { | } to blank outlines, which would hide them. */
+  unicode-range: U+20-21, U+23-25, U+27-5A, U+5C, U+61-7A, U+7E, U+A3, U+AB, U+BB, U+201C, U+201E, U+20AC;
   font-display: swap;
 }
-/* Fallback for letters the display face lacks; scaled down so an accented letter is not taller than its neighbours. */
+/* Helvetica is commercial, so it is never shipped: these local() faces only scale an installed copy for letters Berky lacks. */
 @font-face {
   font-family: "Hand Fallback";
-  src: url("../fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.woff2") format("woff2");
+  src: local("Helvetica Neue"), local("HelveticaNeue"), local("Helvetica"), local("Arial"), local("ArialMT");
   font-weight: 400;
-  font-display: swap;
   size-adjust: 82%;
-}
-@font-face {
-  font-family: "Courier Prime";
-  src: url("../fonts/CourierPrime/CourierPrime-Regular.ttf") format("truetype");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Courier Prime";
-  src: url("../fonts/CourierPrime/CourierPrime-Bold.ttf") format("truetype");
-  font-weight: 700;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Atkinson Hyperlegible";
-  src: url("../fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Atkinson Hyperlegible";
-  src: url("../fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
 }
 
 :root {
@@ -64,9 +39,8 @@
     linear-gradient(90deg, #bad2e880 50%, transparent 50%),
     linear-gradient(#bad2e880 50%, transparent 50%);
   /* Glyphs outside the display face unicode-range (accents, curly apostrophe, CJK) come from the next family. */
-  --hand: "A Butterfly On a Daffodil", "Hand Fallback", cursive;
-  --type: "Courier Prime", "Courier New", monospace;
-  --sans: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --hand: "Berky", "Hand Fallback", var(--sans);
   --star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23f37521' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/%3E%3C/svg%3E");
   --star-pear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23c6b63b' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/%3E%3C/svg%3E");
   color-scheme: light;
@@ -97,7 +71,6 @@ h2 {
   overflow-wrap: break-word;
 }
 h3 {
-  font-family: var(--type);
   font-weight: 700;
   font-size: 0.95rem;
   letter-spacing: 0.06em;
@@ -191,14 +164,13 @@ main:focus-visible { outline: none; }
 label, legend {
   display: block;
   margin: 16px 0 6px;
-  font-family: var(--type);
   font-weight: 700;
   font-size: 0.95rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--crimson);
 }
-.hint { font-family: var(--sans); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.hint { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
 fieldset { border: 0; padding: 0; margin: 20px 0 0; min-width: 0; }
 legend { padding: 0; }
 
@@ -232,9 +204,9 @@ input[aria-invalid="true"] { border-color: var(--error); border-width: 3px; back
 .color-row input[type="color"] { grid-area: pick; }
 .color-row label:nth-of-type(2) {
   grid-area: hexlabel; margin: 0 0 4px;
-  font-family: var(--sans); font-weight: 400; font-size: 0.95rem; letter-spacing: 0; text-transform: none; color: var(--muted);
+  font-weight: 400; font-size: 0.95rem; letter-spacing: 0; text-transform: none; color: var(--muted);
 }
-.color-row .hex { grid-area: hex; font-family: var(--type); }
+.color-row .hex { grid-area: hex; }
 .color-row .msg { grid-area: err; margin: 6px 0 0; }
 
 input[type="color"] {
@@ -262,7 +234,7 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
 .btn-danger { background: #fff; color: var(--error); border-color: var(--error); }
 .btn-small { min-height: 44px; padding: 6px 10px; font-size: 0.95rem; }
 .back { margin: 8px 0 14px; }
-.file-btn { font-family: var(--sans); font-size: 1rem; letter-spacing: 0; text-transform: none; color: var(--crimson); }
+.file-btn { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var(--crimson); }
 
 .visually-hidden {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -328,7 +300,6 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
   grid-area: sub;
   padding-bottom: 2px;
   border-bottom: 1px solid var(--rule);
-  font-family: var(--type);
   font-size: 0.95rem;
   color: var(--crimson);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -363,7 +334,6 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
 .facts dt {
   padding-right: 10px;
   border-right: 1px solid var(--rule);
-  font-family: var(--type);
   font-weight: 700;
   font-size: 0.9rem;
   letter-spacing: 0.05em;
@@ -373,7 +343,6 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
 .swatches { display: flex; flex-wrap: wrap; gap: 10px 16px; }
 .swatch-item { display: inline-flex; align-items: center; gap: 8px; }
 .swatch { width: 48px; height: 48px; }
-.swatch-label { font-family: var(--type); }
 
 /* Photos as prints held by a strip of washi tape. */
 .gallery, .thumbs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
