@@ -5,7 +5,7 @@ import {
 import {
   getStorage, connectStorageEmulator, ref, uploadBytes, getDownloadURL, deleteObject,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { firebaseConfig } from './firebase-config.js';
+import { firebaseConfig, firestoreDatabaseId } from './firebase-config.js';
 
 const isLocal = ['127.0.0.1', 'localhost'].includes(location.hostname);
 const useEmulator = isLocal && new URLSearchParams(location.search).has('emulator');
@@ -15,7 +15,8 @@ const config = useEmulator
   : firebaseConfig;
 
 const app = initializeApp(config);
-const db = getFirestore(app);
+// The emulator test harness (@firebase/rules-unit-testing 6.0.0) loads rules into (default) only.
+const db = getFirestore(app, useEmulator ? '(default)' : firestoreDatabaseId);
 const storage = getStorage(app);
 if (useEmulator) {
   connectFirestoreEmulator(db, '127.0.0.1', 8080);

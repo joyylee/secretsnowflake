@@ -20,11 +20,12 @@ export function rulesWith(name, replacements) {
 }
 
 // Hashes are injected into the running emulator only, so no hash is ever written to disk.
-export function startEnv({ group, photos }) {
+// firestorePhotos lets a test simulate the two rules files disagreeing on the photos hash.
+export function startEnv({ group, photos, firestorePhotos = photos }) {
   return initializeTestEnvironment({
     projectId: 'demo-secretsnowflake',
     firestore: {
-      rules: rulesWith('firestore.rules', { [GROUP_PLACEHOLDER]: group, [PHOTOS_PLACEHOLDER]: photos }),
+      rules: rulesWith('firestore.rules', { [GROUP_PLACEHOLDER]: group, [PHOTOS_PLACEHOLDER]: firestorePhotos }),
       host: '127.0.0.1',
       port: 8080,
     },

@@ -2,6 +2,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { startEnv, keysFor, sha256Hex } from './rules-env.mjs';
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5500/';
 const PASSCODE = process.env.DEV_PASSCODE || 'let-it-snow';
@@ -146,6 +147,23 @@ assert.equal(await page.getByLabel('Group passcode').isVisible(), false);
 await shot('08-photos-blocked');
 await page.unroute(storageRoute);
 step('Storage denial shows a rules-mismatch notice and keeps the user signed in');
+
+// Real emulator rules, not a mock: Firestore rules carry a different photos hash than Storage rules.
+await (await startEnv({ ...keysFor(PASSCODE), firestorePhotos: sha256Hex('photos:some-other-passcode') })).cleanup();
+await page.getByRole('link', { name: 'Edit this profile' }).click();
+await page.getByRole('heading', { name: 'Edit Holly' }).waitFor();
+await page.getByLabel('Allergies').fill('Tree nuts, kept on refusal');
+await page.locator('#f-photos').setInputFiles([{ name: 'small.jpg', mimeType: 'image/jpeg', buffer: small }]);
+await page.locator('#edit-photos li').nth(1).waitFor();
+await page.getByRole('button', { name: 'Save profile' }).click();
+await page.getByText('Saving was refused').waitFor();
+assert.equal(await page.getByLabel('Group passcode').isVisible(), false);
+assert.equal(await page.getByLabel('Allergies').inputValue(), 'Tree nuts, kept on refusal');
+assert.equal(await page.locator('#edit-photos img').count(), 2);
+assert.notEqual(await storedKeys(), null);
+await shot('09-save-refused');
+await (await startEnv(keysFor(PASSCODE))).cleanup();
+step('Firestore-side photos-hash mismatch shows "Saving was refused", keeps the user in and keeps the form');
 
 await page.getByRole('button', { name: 'Leave' }).click();
 await page.getByLabel('Group passcode').waitFor();

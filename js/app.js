@@ -12,6 +12,8 @@ const el = (tag, props = {}, ...children) => {
 const WRONG_PASSCODE = 'That passcode did not work. Check it with your organizer and try again.';
 const PHOTOS_BLOCKED = 'Photos are blocked: the passcode works, but the Storage rules do not accept it. '
   + 'Ask your organizer to check the photos hash in the Storage rules (SETUP.md step 8).';
+const SAVE_REFUSED = 'Saving was refused: the passcode works, but the Firestore rules rejected this profile. '
+  + 'If it has photos, ask your organizer to check that the photos hash is the same in both rules files (SETUP.md step 8).';
 const INSECURE_PAGE = 'This page must be opened over https (or http://127.0.0.1 when testing). '
   + 'Your browser blocks the passcode check on plain http.';
 const views = ['view-list', 'view-profile', 'view-edit'];
@@ -293,7 +295,10 @@ $('edit-form').addEventListener('submit', async (e) => {
     await api.saveProfile(keys.group, id, { name, allergies, color1: c1, color2: c2, photos: [...kept, ...uploaded] });
   } catch (err) {
     await Promise.allSettled(uploaded.map((path) => api.deletePhoto(path)));
-    const msg = handleError(err, 'Saving failed. Check your connection and try again.');
+    // A denied write while reads still pass is a rules validation failure, not a wrong passcode.
+    const readsWork = api.isFirestoreDenied(err)
+      && await api.listProfiles(keys.group).then(() => true, () => false);
+    const msg = readsWork ? SAVE_REFUSED : handleError(err, 'Saving failed. Check your connection and try again.');
     if (msg) setEditMessage('', msg);
     save.disabled = false;
     return;

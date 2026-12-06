@@ -12,7 +12,7 @@ First-time setup: see [SETUP.md](SETUP.md).
 - `js/app.js`: gate, routing (`#/`, `#/p/<id>`, `#/edit/<id>`, `#/new`), and views
 - `js/passcode.js`: derives the two keys (below) via `crypto.subtle` and keeps them in `sessionStorage`
 - `js/backend.js`: all Firestore and Storage calls; loaded with `import()` only after the gate
-- `js/firebase-config.js`: placeholder web config; paste your own
+- `js/firebase-config.js`: web config, plus `firestoreDatabaseId` (`secretsnowflake`), the named Firestore database the site uses against the real project (with `?emulator` it uses `(default)`, the only database the test harness loads rules into)
 - `js/color.js`: hex validation and two-way color picker/text sync
 - `js/image.js`: in-browser resize to at most 1600 px on the longest side, JPEG quality 0.85
 - `firestore.rules`, `storage.rules`: security rules with the `REPLACE_WITH_PASSCODE_SHA256` and `REPLACE_WITH_PHOTOS_SHA256` placeholders
@@ -44,6 +44,8 @@ npm run dev &          # then, in another shell:
 SHOTS_DIR=/tmp/shots npm run e2e
 ```
 
+Playwright looks for its browsers in `~/.cache/ms-playwright` on Linux and `~/Library/Caches/ms-playwright` on macOS unless `PLAYWRIGHT_BROWSERS_PATH` is set. If the browsers were installed elsewhere, export the same `PLAYWRIGHT_BROWSERS_PATH` for both `npx playwright install` and `npm run e2e`. The e2e test reloads the Firestore rules in the running emulator for one step, so it needs `npm run dev` on the default ports (8080, 9199).
+
 The rules tests cover these cases. The right `G` can create, update, get and list profiles, and the right `S` can upload, read, list and delete photos. A wrong passcode is denied everywhere. `S` used as a Firestore group id is denied, and `G` used as a Storage folder is denied, so neither key unlocks the other store. Paths outside the two trees are denied, and so is profile delete. Bad profile shapes are denied (extra or missing fields, wrong types, overlong text, bad hex, photo paths under another key, under `G`, or in another profile, more than 12 photos, a client-supplied `updatedAt`). Uploads other than `image/jpeg` (including SVG and PNG), object names other than `photos/{S}/{profileId}/{name}.jpg`, and uploads of 5 MB or more are denied.
 
 The e2e test drives a 375x812 mobile viewport through these steps:
@@ -57,9 +59,10 @@ The e2e test drives a 375x812 mobile viewport through these steps:
 7. Edit and photo removal
 8. Reload persistence
 9. Storage denial (simulated rules mismatch) shows a notice instead of the passcode screen
-10. Leave
-11. No horizontal scroll at 360 px
-12. Missing `crypto.subtle` shows a clear message
+10. Firestore rules with a different photos hash (loaded into the emulator) refuse the save with "Saving was refused" and keep the user and the form
+11. Leave
+12. No horizontal scroll at 360 px
+13. Missing `crypto.subtle` shows a clear message
 
 ## Security model
 
