@@ -70,8 +70,10 @@ export function photoUrl(path) {
   return urlCache.get(path);
 }
 
-export async function saveProfile(g, id, { name, allergies, color1, color2, photos }) {
+export async function saveProfile(g, id, { name, allergies, notes, color1, color2, photos }) {
   await setDoc(doc(profilesOf(g), id), {
     name, allergies, color1, color2, photos, updatedAt: serverTimestamp(),
+    // Sent only when filled in, so saves keep working against rules published before notes existed.
+    ...(notes ? { notes } : {}),
   });
 }

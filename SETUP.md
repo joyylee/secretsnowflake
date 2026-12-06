@@ -24,4 +24,6 @@
 10. **Try it locally** against your real project: `python3 -m http.server 5500 --bind 127.0.0.1` in this folder, then open http://127.0.0.1:5500/ (without `?emulator`). Use 127.0.0.1, not your computer's LAN address: the browser allows the passcode check only on https or localhost.
 11. **Publish via GitHub Pages (only once you choose to).** Push this folder as the repo root (the local branch is already `main`) and enable Pages for the `main` branch. `node_modules/` is ignored by `.gitignore`. Share the link and passcode with your friends separately.
 
+**After updating the site, re-publish `firestore.rules`.** When a new version of the site changes `firestore.rules` (for example the optional "Anything else?" field, `notes`), repeat step 8 for the Firestore rules on the `secretsnowflake` database with the same passcode and photos hashes. Until you do, saving a profile with something in "Anything else?" shows "Saving was refused"; profiles with that box empty still save.
+
 To change the passcode later, repeat steps 7 and 8. Old profiles and photos stay under the old hashes and are no longer visible.

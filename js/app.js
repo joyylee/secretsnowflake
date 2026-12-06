@@ -101,9 +101,25 @@ $('leave').addEventListener('click', () => {
   showGate('');
 });
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SPARKLE = 'M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z';
+
+function star(hex, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', `star ${className}`);
+  svg.setAttribute('viewBox', '-3 -3 30 30');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', SPARKLE);
+  path.setAttribute('fill', hex);
+  svg.append(path);
+  return svg;
+}
+
 function swatch(hex) {
   return el('span', { className: 'swatch-item' },
-    el('span', { className: 'swatch', style: `background:${hex}` }),
+    star(hex, 'swatch'),
     el('span', { className: 'swatch-label', textContent: hex }));
 }
 
@@ -130,15 +146,14 @@ async function renderList() {
     const avatar = p.photos?.length
       ? photoImg(p.photos[0], '', 'avatar')
       : el('span', { className: 'avatar avatar-empty', style: `background:linear-gradient(135deg, ${p.color1}, ${p.color2})` });
-    const colors = el('span', { className: 'dots' },
-      el('span', { className: 'dot', style: `background:${p.color1}` }),
-      el('span', { className: 'dot', style: `background:${p.color2}` }));
+    const colors = el('span', { className: 'dots' }, star(p.color1, 'dot'), star(p.color2, 'dot'));
     return el('li', {},
       el('a', { className: 'card', href: `#/p/${encodeURIComponent(p.id)}` },
         avatar,
         el('span', { className: 'card-body' },
           el('span', { className: 'card-name', textContent: p.name }),
-          el('span', { className: 'card-sub', textContent: p.allergies ? `Allergies: ${p.allergies}` : 'No allergies listed' })),
+          el('span', { className: 'card-sub', textContent: p.allergies ? `Allergies: ${p.allergies}` : 'No allergies listed' }),
+          p.notes ? el('span', { className: 'card-notes', textContent: p.notes }) : ''),
         colors));
   }));
   status.textContent = profiles.length ? '' : 'No profiles yet. Be the first to add yours!';
@@ -180,6 +195,8 @@ async function renderProfile(id) {
   $('profile-name').textContent = p.name;
   $('profile-colors').replaceChildren(swatch(p.color1), swatch(p.color2));
   $('profile-allergies').textContent = p.allergies || 'None listed';
+  $('profile-notes').textContent = p.notes || '';
+  document.querySelectorAll('.notes-row').forEach((n) => { n.hidden = !p.notes; });
   $('profile-edit').href = `#/edit/${encodeURIComponent(p.id)}`;
   gallery = { paths: p.photos || [], index: 0, name: p.name };
   $('profile-nophotos').hidden = gallery.paths.length > 0;
@@ -238,8 +255,9 @@ async function renderEdit(id) {
   $('edit-cancel').href = existing ? `#/p/${encodeURIComponent(existing.id)}` : '#/';
   $('f-name').value = existing?.name ?? '';
   $('f-allergies').value = existing?.allergies ?? '';
-  color1.set(existing?.color1 ?? '#c8102e');
-  color2.set(existing?.color2 ?? '#0b6e4f');
+  $('f-notes').value = existing?.notes ?? '';
+  color1.set(existing?.color1 ?? '#8b162b');
+  color2.set(existing?.color2 ?? '#bad2e8');
   setEditMessage('', '');
   renderThumbs();
 }
@@ -271,6 +289,7 @@ $('edit-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('f-name').value.trim();
   const allergies = $('f-allergies').value.trim();
+  const notes = $('f-notes').value.trim();
   const c1 = normalizeHex($('f-color1-hex').value);
   const c2 = normalizeHex($('f-color2-hex').value);
   if (!name) { setEditMessage('', 'Please enter a name.'); $('f-name').focus(); return; }
@@ -292,7 +311,7 @@ $('edit-form').addEventListener('submit', async (e) => {
       uploaded.push(path);
     }
     setEditMessage('Saving…', '');
-    await api.saveProfile(keys.group, id, { name, allergies, color1: c1, color2: c2, photos: [...kept, ...uploaded] });
+    await api.saveProfile(keys.group, id, { name, allergies, notes, color1: c1, color2: c2, photos: [...kept, ...uploaded] });
   } catch (err) {
     await Promise.allSettled(uploaded.map((path) => api.deletePhoto(path)));
     // A denied write while reads still pass is a rules validation failure, not a wrong passcode.

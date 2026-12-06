@@ -18,6 +18,8 @@ page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const shot = async (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const step = (msg) => console.log(`ok - ${msg}`);
 const storedKeys = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('snowflake.keys')));
+const CRIMSON = 'rgb(139, 22, 43)';
+const starsIn = (selector) => page.$$eval(`${selector} svg.star path`, (paths) => paths.map((p) => ({ fill: p.getAttribute('fill'), stroke: getComputedStyle(p).stroke })));
 const backendCalls = () => requests.filter((u) => /:(8080|9199)\/|gstatic\.com\/firebasejs/.test(u));
 
 async function makeImage(width, height, type) {
@@ -60,8 +62,12 @@ assert.notEqual(keys.group, keys.photos);
 step('right passcode opens the list and keeps the two derived keys in sessionStorage');
 
 await page.getByRole('link', { name: 'Add profile' }).click();
+assert.equal(await page.getByLabel('Color 1 hex').inputValue(), '#8b162b');
+assert.equal(await page.getByLabel('Color 2 hex').inputValue(), '#bad2e8');
+step('new profile form defaults to the palette colors crimson #8b162b and arctic #bad2e8');
 await page.getByLabel('Name').fill('Holly');
 await page.getByLabel('Allergies').fill('Tree nuts, wool');
+await page.getByLabel('Anything else?').fill('Size M.\nNo scented candles, please.');
 await page.getByLabel('Color 1 hex').fill('#1A7F5A');
 assert.equal(await page.getByLabel('Color 1 picker').inputValue(), '#1a7f5a');
 await page.getByLabel('Color 2 picker').fill('#ffcc00');
@@ -104,6 +110,10 @@ step('photo links contain the photos key S and not the Firestore key G');
 assert.deepEqual(dims[0], { w: 1600, h: 1067, type: 'image/jpeg' });
 assert.deepEqual(dims[1], { w: 800, h: 600, type: 'image/jpeg' });
 step('photos uploaded as JPEG; 3000x2000 resized to 1600x1067, 800x600 kept');
+assert.equal(await page.locator('#profile-notes').textContent(), 'Size M.\nNo scented candles, please.');
+assert.equal(await page.locator('#profile-notes').isVisible(), true);
+assert.deepEqual(await starsIn('#profile-colors'), [{ fill: '#1a7f5a', stroke: CRIMSON }, { fill: '#ffcc00', stroke: CRIMSON }]);
+step('profile shows the "Anything else?" note and both colors as crimson-outlined stars');
 await shot('05-profile');
 
 await page.getByRole('button', { name: 'Enlarge photo 1 of Holly' }).click();
@@ -119,6 +129,9 @@ await page.getByRole('link', { name: 'Edit this profile' }).click();
 await page.getByRole('heading', { name: 'Edit Holly' }).waitFor();
 await page.getByRole('button', { name: 'Remove photo 1' }).click();
 await page.getByLabel('Allergies').fill('Tree nuts');
+assert.equal(await page.getByLabel('Anything else?').inputValue(), 'Size M.\nNo scented candles, please.');
+const longNote = `Wishlist: ${'warm socks, dark chocolate, a good mystery novel, '.repeat(9)}`.trim();
+await page.getByLabel('Anything else?').fill(longNote);
 await page.getByRole('button', { name: 'Save profile' }).click();
 await page.getByRole('heading', { name: 'Holly' }).waitFor();
 await page.waitForFunction(() => document.querySelectorAll('#gallery img').length === 1);
@@ -131,6 +144,28 @@ await page.waitForTimeout(500);
 await shot('03-list');
 assert.equal(await page.locator('.card').count(), 1);
 step('list shows the profile card');
+assert.equal(await page.locator('.card-notes').textContent(), longNote);
+assert.ok(await page.locator('.card-notes').evaluate((n) => n.scrollHeight > n.clientHeight + 1), 'long note is clamped on the card');
+assert.deepEqual(await starsIn('.card .dots'), [{ fill: '#1a7f5a', stroke: CRIMSON }, { fill: '#ffcc00', stroke: CRIMSON }]);
+step('card shows the long note truncated and the two colors as outlined stars');
+
+await page.locator('.card').first().click();
+await page.getByRole('link', { name: 'Edit this profile' }).click();
+await page.getByRole('heading', { name: 'Edit Holly' }).waitFor();
+await page.getByLabel('Anything else?').fill('   ');
+await page.getByRole('button', { name: 'Save profile' }).click();
+await page.getByRole('heading', { name: 'Holly' }).waitFor();
+await page.waitForFunction(() => document.getElementById('profile-notes').hidden);
+const saved = await page.evaluate(async (g) => {
+  const api = await import('./js/backend.js');
+  const id = decodeURIComponent(location.hash.split('/')[2]);
+  return api.getProfile(g, id);
+}, keys.group);
+assert.equal('notes' in saved, false, 'an empty note is not written');
+await page.getByRole('link', { name: 'Back to everyone' }).click();
+// The list keeps the previous cards until the reload resolves, so wait for the re-render.
+await page.waitForFunction(() => document.querySelectorAll('.card').length === 1 && !document.querySelector('.card-notes'));
+step('clearing the note removes the notes key; profile and card render without it');
 
 await page.reload();
 await page.getByRole('heading', { name: 'Everyone' }).waitFor();

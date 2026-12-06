@@ -48,6 +48,8 @@
           <dd id="profile-colors" class="swatches"></dd>
           <dt>Allergies</dt>
           <dd id="profile-allergies"></dd>
+          <dt class="notes-row">Anything else?</dt>
+          <dd id="profile-notes" class="notes-row"></dd>
         </dl>
         <h3>Photos</h3>
         <p id="profile-nophotos" class="muted" hidden>No photos yet.</p>
@@ -67,21 +69,24 @@
         <label for="f-allergies">Allergies <span class="hint">(or "none")</span></label>
         <textarea id="f-allergies" name="allergies" rows="3" maxlength="500"></textarea>
 
+        <label for="f-notes">Anything else? <span class="hint">(wishlist hints, sizes, dislikes)</span></label>
+        <textarea id="f-notes" name="notes" rows="4" maxlength="500"></textarea>
+
         <fieldset class="colors">
           <legend>Two favorite colors</legend>
           <div class="color-row">
             <label for="f-color1-pick">Color 1 picker</label>
-            <input id="f-color1-pick" type="color" value="#c8102e">
+            <input id="f-color1-pick" type="color" value="#8b162b">
             <label for="f-color1-hex">Color 1 hex</label>
-            <input id="f-color1-hex" class="hex" type="text" value="#c8102e" maxlength="7" inputmode="text"
+            <input id="f-color1-hex" class="hex" type="text" value="#8b162b" maxlength="7" inputmode="text"
                    autocapitalize="off" spellcheck="false" aria-describedby="f-color1-err">
             <p id="f-color1-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
           </div>
           <div class="color-row">
             <label for="f-color2-pick">Color 2 picker</label>
-            <input id="f-color2-pick" type="color" value="#0b6e4f">
+            <input id="f-color2-pick" type="color" value="#bad2e8">
             <label for="f-color2-hex">Color 2 hex</label>
-            <input id="f-color2-hex" class="hex" type="text" value="#0b6e4f" maxlength="7" inputmode="text"
+            <input id="f-color2-hex" class="hex" type="text" value="#bad2e8" maxlength="7" inputmode="text"
                    autocapitalize="off" spellcheck="false" aria-describedby="f-color2-err">
             <p id="f-color2-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
           </div>

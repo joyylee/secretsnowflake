@@ -24,10 +24,12 @@ service cloud.firestore {
     }
 
     function validProfile(d, id) {
-      let fields = ['name', 'allergies', 'color1', 'color2', 'photos', 'updatedAt'];
-      return d.keys().hasOnly(fields) && d.keys().hasAll(fields)
+      let required = ['name', 'allergies', 'color1', 'color2', 'photos', 'updatedAt'];
+      // notes is optional so profiles saved before it existed, and older clients, stay valid.
+      return d.keys().hasOnly(required.concat(['notes'])) && d.keys().hasAll(required)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
         && d.allergies is string && d.allergies.size() <= 500
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
         && isColor(d.color1) && isColor(d.color2)
         && d.photos is list && d.photos.size() <= 12
         && photoOk(d.photos, 0, id) && photoOk(d.photos, 1, id)

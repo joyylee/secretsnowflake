@@ -199,7 +199,7 @@ label, legend {
   color: var(--crimson);
 }
 .hint { font-family: var(--sans); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+fieldset { border: 0; padding: 0; margin: 20px 0 0; min-width: 0; }
 legend { padding: 0; }
 
 input[type="text"], input[type="password"], textarea {
@@ -286,7 +286,7 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
   position: relative;
   display: grid;
   grid-template-columns: 64px 1fr;
-  grid-template-areas: "avatar name" "avatar sub" "dots dots";
+  grid-template-areas: "avatar name" "avatar sub" "notes notes" "dots dots";
   column-gap: 14px;
   align-items: center;
   min-height: 72px;
@@ -333,16 +333,24 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
   color: var(--crimson);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.card-notes {
+  grid-area: notes;
+  margin-top: 8px;
+  font-size: 0.95rem;
+  color: var(--crimson);
+  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden;
+}
 .dots {
   grid-area: dots;
-  display: flex; justify-content: flex-end; gap: 8px;
-  margin-top: 10px;
+  display: flex; justify-content: flex-end; gap: 6px;
+  margin-top: 8px;
 }
-.dot {
-  width: 26px; height: 26px; border-radius: 50%;
-  border: 3px solid var(--card);
-  box-shadow: 0 0 0 1.5px var(--crimson);
-}
+/* Favorite colors as sparkle stars; the crimson outline keeps white or latte fills visible on light paper. */
+.star { display: block; flex: none; overflow: visible; }
+.star path { stroke: var(--crimson); stroke-width: 2.5; stroke-linejoin: round; paint-order: stroke; }
+.dot { width: 34px; height: 34px; }
 
 /* Profile: ruled checkout-card rows, label column on the left. */
 .facts {
@@ -364,11 +372,7 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
 .facts dd { padding-left: 12px; overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
 .swatches { display: flex; flex-wrap: wrap; gap: 10px 16px; }
 .swatch-item { display: inline-flex; align-items: center; gap: 8px; }
-.swatch {
-  width: 38px; height: 38px; border-radius: 50%;
-  border: 4px solid var(--card);
-  box-shadow: 0 0 0 2px var(--crimson);
-}
+.swatch { width: 48px; height: 48px; }
 .swatch-label { font-family: var(--type); }
 
 /* Photos as prints held by a strip of washi tape. */

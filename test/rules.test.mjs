@@ -81,6 +81,13 @@ test('firestore: profile delete is denied even for the right group', async () =>
   await assertFails(profileRef(G).delete());
 });
 
+// notes is optional: a profile without it (saved before the field existed) must stay writable.
+for (const [label, overrides] of [['notes present', { notes: 'Size M, no scented candles' }], ['notes at 500 chars', { notes: 'x'.repeat(500) }], ['notes absent', {}]]) {
+  test(`firestore: valid profile allowed (${label})`, async () => {
+    await assertSucceeds(profileRef(G).set(profile(overrides)));
+  });
+}
+
 const badShapes = {
   'extra field': { isAdmin: true },
   'missing field': { allergies: undefined },
@@ -88,6 +95,9 @@ const badShapes = {
   'name too long': { name: 'x'.repeat(61) },
   'name not string': { name: 42 },
   'allergies too long': { allergies: 'x'.repeat(501) },
+  'notes too long': { notes: 'x'.repeat(501) },
+  'notes not string': { notes: ['wishlist'] },
+  'notes null': { notes: null },
   'color without #': { color1: '1a2b3c' },
   'color short': { color1: '#abc' },
   'color not hex': { color2: '#gggggg' },
