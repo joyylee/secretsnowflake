@@ -18,30 +18,27 @@
 }
 
 :root {
-  --cream: #fff2e0;
-  --card: #fffaf3;
+  /* Toned-down warm cream (user, T-23): the brighter #fff2e0 / #fffaf3 glared against the check. */
+  --cream: #f3e6d0;
+  --card: #f7ecda;
   /* Deep brown drawn from the brick; the photo has no dark colour of its own. */
   --ink: #3a2320;
   --muted: #6b4a40;
-  /* Block colours sampled from inspo/check.jpg (median of each block type). Decoration only: none reaches 4.5:1 with ink as text. */
+  /* Block colours sampled from inspo/check.jpg (median of each block type). Decoration, plus grey as the button fill; text never sits on the check itself. */
   --grey: #aa9c8f;
   --brick: #a56153;
   --straw: #ceab79;
   --orange: #c56b3d;
-  --straw-deep: #c29d68;
-  --straw-light: #f0e2cf;
+  --grey-deep: #a09184;
   --wool: #e6ddd3;
   --error: var(--ink);
   --invalid: #f7e1d6;
   --rule: #3a23204d;
-  /* Soft corners to match the rounded display face: --radius-lg for boxes, --radius for controls and photos. */
+  /* Soft corners to match the rounded display face: --radius-lg for boxes and buttons, --radius for inputs and photos. */
   --radius-lg: 12px;
   --radius: 8px;
   --bevel: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #d8c6b0;
-  --bevel-straw: inset 1px 1px 0 #e4c999, inset -1px -1px 0 #a8875a;
-  /* Soft button edges; the fill and text identify the button, and focus keeps the solid 3px ink ring. */
-  --edge-straw: #a8875a;
-  --edge-soft: #3a232059;
+  --bevel-grey: inset 1px 1px 0 #c4b8ad, inset -1px -1px 0 #8f8174;
   --tap: 48px;
   /* Glyphs outside the display face unicode-range (accents, curly apostrophe, CJK) come from the next family. */
   --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -50,7 +47,6 @@
   --check-size: 80px;
   --check: conic-gradient(var(--straw) 0 25%, var(--orange) 0 50%, var(--brick) 0 75%, var(--grey) 0);
   --twill: repeating-linear-gradient(-55deg, #ffffff17 0 1px, transparent 1px 2px, #3a23200a 2px 3px, transparent 3px 4px);
-  --star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23c56b3d' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -66,7 +62,7 @@ body {
   font: 17px/1.5 var(--sans);
   color: var(--ink);
   /* A 25% cream veil softens the photo's colours behind the content; bands, tape and the lightbox frame keep them at full strength. */
-  background: var(--twill), linear-gradient(#fff2e040, #fff2e040), var(--check) 0 0 / var(--check-size) var(--check-size), var(--cream);
+  background: var(--twill), linear-gradient(#f3e6d040, #f3e6d040), var(--check) 0 0 / var(--check-size) var(--check-size), var(--cream);
 }
 
 h1, h2, h3 { margin: 0 0 0.5em; font-weight: 400; }
@@ -101,7 +97,7 @@ p { margin: 0 0 1em; }
 
 /* A full-width cream bar, so the title and Leave never sit on the check. */
 .top {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
   padding: 8px max(16px, calc((100% - 688px) / 2));
   margin: 0 0 16px;
   background: var(--card);
@@ -117,15 +113,24 @@ p { margin: 0 0 1em; }
   color: var(--ink);
   white-space: nowrap;
 }
-/* Ink on the darkest check block is under 4.5:1, so text outside a card gets a solid cream plate. */
-.row-between h2, #list-status {
+/* Shown whenever the passcode is remembered, so a skipped gate is not mistaken for an automatic sign-in by someone else.
+   On narrow screens it wraps under the title, still on the cream bar. */
+.session {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 0 auto;
+  font-size: 0.95rem; color: var(--muted);
+}
+/* Ink on the darkest check block is under 4.5:1, so small text outside a card gets a solid cream plate.
+   The large list heading needs only 3:1 and sits on the check without one (user, T-25). */
+#list-status, #room-info {
   padding: 2px 10px;
   background: var(--card);
   border: 1.5px solid var(--ink);
   border-radius: var(--radius);
   box-shadow: var(--bevel);
 }
-.sparkle { width: 22px; height: 22px; flex: none; }
+/* 15-cell pixel snowflake: 30px keeps every cell 2 css px so crispEdges draws even stitches. */
+.sparkle { width: 30px; height: 30px; flex: none; }
 
 main { max-width: 720px; margin: 0 auto; padding: 0 16px 48px; outline: none; }
 /* main is focused by script on each route change, not by the user. */
@@ -174,7 +179,7 @@ label, legend {
 fieldset { border: 0; padding: 0; margin: 20px 0 0; min-width: 0; }
 legend { padding: 0; }
 
-input[type="text"], input[type="password"], textarea {
+input[type="text"], input[type="password"], textarea, select {
   width: 100%;
   min-height: var(--tap);
   padding: 10px 12px;
@@ -222,18 +227,31 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
   min-height: var(--tap); min-width: var(--tap);
   padding: 10px 18px;
   font: inherit; font-weight: 700;
-  border-radius: var(--radius); border: 1.5px solid transparent;
+  /* Same edge as the cards (user, T-25). */
+  border-radius: var(--radius-lg); border: 1.5px solid var(--ink);
   text-decoration: none; cursor: pointer;
 }
 .btn:disabled { opacity: 0.6; cursor: progress; }
 .btn-block { display: flex; width: 100%; margin-top: 20px; }
-.btn-primary { background: var(--straw); color: var(--ink); border-color: var(--edge-straw); box-shadow: var(--bevel-straw); }
-.btn-primary:hover { background: var(--straw-deep); }
-.btn-secondary { background: var(--straw-light); color: var(--ink); border-color: var(--edge-soft); box-shadow: var(--bevel); }
-.btn-ghost { background: var(--card); color: var(--ink); border-color: var(--edge-soft); box-shadow: var(--bevel); }
-.btn-danger { background: #fff; color: var(--error); border-color: var(--edge-soft); box-shadow: var(--bevel); }
+/* Every button takes the check's grey (user, T-23); ink on --grey and on --grey-deep (hover) must stay at least 4.5:1. */
+.btn-primary, .btn-secondary, .btn-ghost, .btn-danger { background: var(--grey); color: var(--ink); box-shadow: var(--bevel-grey); }
+@media (hover: hover) {
+  .btn-primary:hover, .btn-secondary:hover, .btn-ghost:hover, .btn-danger:hover { background: var(--grey-deep); }
+}
 .btn-small { min-height: 44px; padding: 6px 10px; font-size: 0.95rem; }
-.back { margin: 8px 0 14px; }
+/* Back and Cancel are bare text links (user, T-26). They sit on the check, where ink reaches only 4.25:1 on the darkest block,
+   so the text is large bold (>= 18.66px) and needs 3:1. */
+.btn.back {
+  justify-content: flex-start;
+  margin: 8px 0 14px; padding: 10px 2px;
+  font-size: 1.25rem;
+  background: none; border: 0; box-shadow: none;
+}
+.btn.back::before { content: "\2190" / ""; }
+.btn.back:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) {
+  .btn.back:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
+}
 .file-btn { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var(--ink); }
 
 .visually-hidden {
@@ -250,8 +268,19 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
   border-radius: var(--radius-lg); padding: 12px 16px; margin: 0 0 16px;
   box-shadow: var(--bevel);
 }
-#list-status { color: var(--ink); }
+#list-status, #room-info { color: var(--ink); }
+#room-info { margin: 0 0 12px; }
 .muted { color: var(--muted); }
+
+/* Text never sits on the check, so the organizer link is a small grey button. */
+.small-link { margin: 28px 0 0; text-align: center; }
+.me { margin: 4px 0 18px; }
+#me-reveal { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+#me-reveal a { color: var(--ink); font-weight: 700; text-underline-offset: 3px; }
+.org-people { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.org-people li, .org-add { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.org-people input, .org-add input { flex: 1; min-width: 0; }
+.org-people .hint { flex-basis: 100%; font-size: 0.9rem; }
 
 /* List: one library checkout card per friend. */
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
@@ -271,13 +300,9 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
   text-decoration: none;
   box-shadow: var(--bevel);
 }
-.card::after {
-  content: "";
-  position: absolute; top: 32px; right: 12px;
-  width: 16px; height: 16px;
-  background: var(--star) no-repeat center / contain;
+@media (hover: hover) {
+  .card:hover { background: #fff; }
 }
-.card:hover { background: #fff; }
 .avatar {
   grid-area: avatar;
   width: 64px; height: 64px; object-fit: cover; flex: none;
@@ -289,7 +314,6 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
 .avatar-empty { background: var(--c1); box-shadow: inset -28px 0 0 var(--c2), 0 0 0 1px var(--grey); }
 .card-name {
   grid-area: name;
-  padding-right: 20px;
   font-family: var(--hand);
   font-size: 1.75rem;
   line-height: 1.2;
@@ -392,5 +416,7 @@ dialog::backdrop { background: #3a2320b3; }
 
 @media (prefers-reduced-motion: no-preference) {
   .card { transition: transform 0.15s ease; }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card:hover { transform: translateY(-2px); }
 }

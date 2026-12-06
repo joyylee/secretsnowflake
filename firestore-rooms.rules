@@ -1,0 +1,249 @@
+rules_version = '2';
+
+// Rules for the (default) database, which holds only the rooms data (SETUP.md "Rooms"). Storage rules can only
+// read (default) (https://firebase.google.com/docs/storage/security/rules-conditions), so photoKeys, and the
+// batches that create them, live here; the legacy groups/ data stays in the named database with firestore.rules.
+// Ported from rooms-design/spike/firestore.rules (T-04, T-18) plus per-room organizer, participants, draw and
+// profile delete (T-05 part R1). No placeholders: nothing here is a secret.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isColor(c) {
+      return c is string && c.matches('#[0-9a-fA-F]{6}');
+    }
+
+    // Rules have no loops, so each photo slot is checked by index.
+    function photoOk(photos, i, pattern) {
+      return i >= photos.size() || (photos[i] is string && photos[i].matches(pattern));
+    }
+
+    // Same shape as validProfile in firestore.rules, plus expireAt.
+    function validProfile(d, pattern) {
+      let required = ['name', 'allergies', 'color1', 'color2', 'photos', 'updatedAt', 'expireAt'];
+      // notes is optional, as in firestore.rules.
+      return d.keys().hasOnly(required.concat(['notes'])) && d.keys().hasAll(required)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.allergies is string && d.allergies.size() <= 500
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+        && isColor(d.color1) && isColor(d.color2)
+        && d.photos is list && d.photos.size() <= 3
+        && photoOk(d.photos, 0, pattern) && photoOk(d.photos, 1, pattern) && photoOk(d.photos, 2, pattern)
+        && d.updatedAt == request.time;
+    }
+
+    function roomPath(g) {
+      return /databases/$(database)/documents/rooms/$(g);
+    }
+
+    function profilePath(g, id) {
+      return /databases/$(database)/documents/rooms/$(g)/profiles/$(id);
+    }
+
+    function metaPath(g, doc) {
+      return /databases/$(database)/documents/rooms/$(g)/meta/$(doc);
+    }
+
+    function photoKeyPath(s) {
+      return /databases/$(database)/documents/photoKeys/$(s);
+    }
+
+    function limitsPath() {
+      return /databases/$(database)/documents/limits/rooms;
+    }
+
+    function dayOf(t) {
+      return math.floor(t.toMillis() / 86400000);
+    }
+
+    function today() {
+      return dayOf(request.time);
+    }
+
+    function hex64(s) {
+      return s is string && s.matches('[0-9a-f]{64}');
+    }
+
+    function hashOf(s) {
+      return hashing.sha256(s).toHexString().lower();
+    }
+
+    // The client cannot write request.time + 60d exactly, so only the upper bound is enforced.
+    function expiryOk(t) {
+      return t is timestamp && t > request.time && t <= request.time + duration.value(60, 'd');
+    }
+
+    // One bump of limits/rooms per batch. exists() guards the very first room, when the doc is absent.
+    function bumpedInThisBatch() {
+      let after = getAfter(limitsPath()).data;
+      return after.at == request.time
+        && after.count == (exists(limitsPath()) && dayOf(get(limitsPath()).data.at) == today()
+             ? get(limitsPath()).data.count + 1 : 1);
+    }
+
+    match /limits/rooms {
+      allow get: if true;
+      // Server time, not a client-computed day.
+      allow create, update: if request.resource.data.keys().hasOnly(['at', 'count', 'lastRoom', 'lastPhotos'])
+        && request.resource.data.keys().hasAll(['at', 'count', 'lastRoom', 'lastPhotos'])
+        && hex64(request.resource.data.lastRoom) && hex64(request.resource.data.lastPhotos)
+        && request.resource.data.at == request.time
+        && request.resource.data.count <= 25
+        && request.resource.data.count
+             == (resource != null && dayOf(resource.data.at) == today() ? resource.data.count + 1 : 1);
+    }
+
+    match /rooms/{g} {
+      allow get: if true;
+      allow list: if false;
+
+      // lastRoom/lastPhotos tie this create to the single limiter bump in the same batch. The organizer key must be
+      // new and written in the same batch, so every room gets its own, fixed at creation: TTL may delete rooms/{g}
+      // before an old meta/organizer, and a re-created room must not inherit that one (T-05 R1 review).
+      allow create: if hex64(g)
+        && request.resource.data.keys().hasOnly(['photos', 'n', 'createdAt', 'expireAt'])
+        && request.resource.data.keys().hasAll(['photos', 'n', 'createdAt', 'expireAt'])
+        && hex64(request.resource.data.photos) && request.resource.data.photos != g
+        && request.resource.data.n == 0
+        && request.resource.data.createdAt == request.time
+        && expiryOk(request.resource.data.expireAt)
+        && bumpedInThisBatch()
+        && getAfter(limitsPath()).data.lastRoom == hashOf(g)
+        && getAfter(limitsPath()).data.lastPhotos == hashOf(request.resource.data.photos)
+        && getAfter(photoKeyPath(request.resource.data.photos)).data.expireAt
+             == request.resource.data.expireAt
+        && !existsAfter(photoKeyPath(g))
+        // The only guard against adopting another live room's S with that room's expireAt. An expired S is also
+        // stopped without it: photoKeys have no update rule, so getAfter above sees the old, past expireAt.
+        && !exists(photoKeyPath(request.resource.data.photos))
+        && !exists(metaPath(g, 'organizer'))
+        && getAfter(metaPath(g, 'organizer')).data.expireAt == request.resource.data.expireAt;
+
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['n'])
+        && request.resource.data.n == resource.data.n + 1
+        && request.resource.data.n <= 20
+        && resource.data.expireAt > request.time
+        && !exists(profilePath(g, 'p' + string(request.resource.data.n)))
+        && existsAfter(profilePath(g, 'p' + string(request.resource.data.n)));
+
+      function roomPhotoPattern(room, id) {
+        return 'r/' + room.photos + '/' + id + '/[0-2][.]jpg';
+      }
+
+      function live() {
+        return get(roomPath(g)).data.expireAt > request.time;
+      }
+
+      match /profiles/{id} {
+        allow read: if live();
+
+        allow create: if profileCreateOk(get(roomPath(g)).data, getAfter(roomPath(g)).data, id);
+
+        allow update: if live()
+          && request.resource.data.expireAt == resource.data.expireAt
+          && validProfile(request.resource.data, roomPhotoPattern(get(roomPath(g)).data, id));
+
+        // Same trust as editing: anyone with the passcode. The counter does not go back, so a deleted id is
+        // never reused and the 20-profile cap still counts it.
+        allow delete: if live();
+
+        function profileCreateOk(before, after, profileId) {
+          return before.expireAt > request.time
+            && after.n == before.n + 1
+            && profileId == 'p' + string(after.n)
+            && request.resource.data.expireAt == before.expireAt
+            && validProfile(request.resource.data, roomPhotoPattern(before, profileId));
+        }
+      }
+
+      // ORG = sha256hex('organizer:' + R + ':' + organizer code), chosen by the room owner. Members can never read
+      // it; a write carries proof = sha256hex(doc + ':' + rev + ':' + ORG) for the next rev only, as in
+      // firestore.rules, so the proofs members can read are single-use and do not reveal ORG.
+      match /meta/organizer {
+        allow read: if false;
+        allow create: if !exists(roomPath(g)) && existsAfter(roomPath(g))
+          && request.resource.data.keys().hasOnly(['org', 'expireAt'])
+          && request.resource.data.keys().hasAll(['org', 'expireAt'])
+          && hex64(request.resource.data.org)
+          && request.resource.data.expireAt == getAfter(roomPath(g)).data.expireAt;
+      }
+
+      function organizerSigned(doc) {
+        let d = request.resource.data;
+        return d.rev is int
+          && d.rev == (resource == null ? 1 : resource.data.rev + 1)
+          && d.proof == hashOf(doc + ':' + string(d.rev) + ':' + get(metaPath(g, 'organizer')).data.org);
+      }
+
+      // expireAt lets one TTL policy on the meta collection group remove the names with the room.
+      function metaLive() {
+        return live() && request.resource.data.expireAt == get(roomPath(g)).data.expireAt;
+      }
+
+      // Rules have no loops and a 1000-expression budget, so lists are checked as one joined string.
+      function idsOk(list) {
+        return list.join(',').matches('[A-Za-z0-9]{1,40}(,[A-Za-z0-9]{1,40})*');
+      }
+
+      // The split check rejects a name that contains the separator itself.
+      function namesOk(names) {
+        let joined = names.join('\n');
+        return joined.matches('[^\\n]{1,60}(\\n[^\\n]{1,60})*') && joined.split('\n').size() == names.size();
+      }
+
+      // people: participant id -> name. profiles: participant id -> profile id, for the participants linked to one.
+      function validParticipants(d) {
+        return d.keys().hasOnly(['people', 'profiles', 'rev', 'proof', 'updatedAt', 'expireAt'])
+          && d.keys().hasAll(['people', 'profiles', 'rev', 'proof', 'updatedAt', 'expireAt'])
+          && d.people is map && d.people.size() >= 2 && d.people.size() <= 30
+          && idsOk(d.people.keys()) && namesOk(d.people.values())
+          && d.profiles is map && d.profiles.keys().hasOnly(d.people.keys())
+          && (d.profiles.size() == 0 || idsOk(d.profiles.values()))
+          && d.updatedAt == request.time;
+      }
+
+      function notSelf(a, ids, i) {
+        return i >= ids.size() || a[ids[i]] != ids[i];
+      }
+
+      // Keys and values must both be exactly the participant ids (a permutation) and nobody draws themselves.
+      function validDraw(d) {
+        let p = get(metaPath(g, 'participants')).data;
+        let ids = p.people.keys();
+        let a = d.assignments;
+        return d.keys().hasOnly(['assignments', 'drawId', 'participantsRev', 'createdAt', 'rev', 'proof', 'expireAt'])
+          && d.keys().hasAll(['assignments', 'drawId', 'participantsRev', 'createdAt', 'rev', 'proof', 'expireAt'])
+          && d.drawId is string && d.drawId.matches('[A-Za-z0-9_-]{8,40}')
+          && d.participantsRev == p.rev
+          && a is map && a.size() == ids.size() && a.keys().toSet() == ids.toSet() && a.values().toSet() == ids.toSet()
+          && notSelf(a, ids, 0) && notSelf(a, ids, 1) && notSelf(a, ids, 2) && notSelf(a, ids, 3) && notSelf(a, ids, 4)
+          && notSelf(a, ids, 5) && notSelf(a, ids, 6) && notSelf(a, ids, 7) && notSelf(a, ids, 8) && notSelf(a, ids, 9)
+          && notSelf(a, ids, 10) && notSelf(a, ids, 11) && notSelf(a, ids, 12) && notSelf(a, ids, 13) && notSelf(a, ids, 14)
+          && notSelf(a, ids, 15) && notSelf(a, ids, 16) && notSelf(a, ids, 17) && notSelf(a, ids, 18) && notSelf(a, ids, 19)
+          && notSelf(a, ids, 20) && notSelf(a, ids, 21) && notSelf(a, ids, 22) && notSelf(a, ids, 23) && notSelf(a, ids, 24)
+          && notSelf(a, ids, 25) && notSelf(a, ids, 26) && notSelf(a, ids, 27) && notSelf(a, ids, 28) && notSelf(a, ids, 29)
+          && d.createdAt == request.time;
+      }
+
+      match /meta/participants {
+        allow read: if live();
+        allow create, update: if metaLive() && organizerSigned('participants')
+          && validParticipants(request.resource.data);
+      }
+
+      match /meta/draw {
+        allow read: if live();
+        allow create, update: if metaLive() && organizerSigned('draw') && validDraw(request.resource.data);
+      }
+    }
+
+    match /photoKeys/{s} {
+      allow read: if false;
+      // No update or delete: a photoKey is a tombstone for its S (SETUP.md: no TTL on photoKeys).
+      allow create: if hex64(s)
+        && request.resource.data.keys().hasOnly(['expireAt'])
+        && expiryOk(request.resource.data.expireAt)
+        && bumpedInThisBatch()
+        && getAfter(limitsPath()).data.lastPhotos == hashOf(s)
+        && !exists(roomPath(s));
+    }
+  }
+}

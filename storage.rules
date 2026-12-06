@@ -15,5 +15,21 @@ service firebase.storage {
         && request.resource.contentType == 'image/jpeg'
         && request.resource.name.matches('photos/' + s + '/[A-Za-z0-9]{1,40}/[A-Za-z0-9_-]{1,40}[.]jpg');
     }
+
+    // Rooms (rooms-design/proposal-B.md). photoKeys/{S} in the (default) database exists only for a room created
+    // under the daily cap, and Storage never sees the Firestore key G. One cross-service read per request (limit 2).
+    match /r/{s}/{p}/{f} {
+      function keyLive() {
+        return firestore.get(/databases/(default)/documents/photoKeys/$(s)).data.expireAt > request.time;
+      }
+
+      allow read, delete: if keyLive();
+      // Fixed slots p1..p20 / 0..2 so re-uploads overwrite instead of adding objects.
+      allow create, update: if p.matches('p([1-9]|1[0-9]|20)')
+        && f.matches('[0-2][.]jpg')
+        && request.resource.size < 1536 * 1024
+        && request.resource.contentType == 'image/jpeg'
+        && keyLive();
+    }
   }
 }

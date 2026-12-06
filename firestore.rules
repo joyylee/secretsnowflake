@@ -36,11 +36,82 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    // ORG = sha256hex('organizer:' + organizer code). It never leaves the rules and the organizer's device:
+    // a write carries proof = sha256hex(doc + ':' + rev + ':' + ORG) for the next rev only, so the proofs
+    // members can read are single-use and do not reveal ORG.
+    function orgKey() {
+      return 'REPLACE_WITH_ORGANIZER_SHA256';
+    }
+
+    function organizerSigned(doc) {
+      let d = request.resource.data;
+      return d.rev is int
+        && d.rev == (resource == null ? 1 : resource.data.rev + 1)
+        && d.proof == hashing.sha256(doc + ':' + string(d.rev) + ':' + orgKey()).toHexString().lower();
+    }
+
+    // Rules have no loops and a 1000-expression budget, so lists are checked as one joined string.
+    function idsOk(list) {
+      return list.join(',').matches('[A-Za-z0-9]{1,40}(,[A-Za-z0-9]{1,40})*');
+    }
+
+    // The split check rejects a name that contains the separator itself.
+    function namesOk(names) {
+      let joined = names.join('\n');
+      return joined.matches('[^\\n]{1,60}(\\n[^\\n]{1,60})*') && joined.split('\n').size() == names.size();
+    }
+
+    // people: participant id -> name. profiles: participant id -> profile id, for the participants linked to one.
+    function validParticipants(d) {
+      return d.keys().hasOnly(['people', 'profiles', 'rev', 'proof', 'updatedAt'])
+        && d.keys().hasAll(['people', 'profiles', 'rev', 'proof', 'updatedAt'])
+        && d.people is map && d.people.size() >= 2 && d.people.size() <= 30
+        && idsOk(d.people.keys()) && namesOk(d.people.values())
+        && d.profiles is map && d.profiles.keys().hasOnly(d.people.keys())
+        && (d.profiles.size() == 0 || idsOk(d.profiles.values()))
+        && d.updatedAt == request.time;
+    }
+
+    function notSelf(a, ids, i) {
+      return i >= ids.size() || a[ids[i]] != ids[i];
+    }
+
+    // Keys and values must both be exactly the participant ids (a permutation) and nobody draws themselves.
+    function validDraw(g, d) {
+      let p = get(/databases/$(database)/documents/groups/$(g)/meta/participants).data;
+      let ids = p.people.keys();
+      let a = d.assignments;
+      return d.keys().hasOnly(['assignments', 'drawId', 'participantsRev', 'createdAt', 'rev', 'proof'])
+        && d.keys().hasAll(['assignments', 'drawId', 'participantsRev', 'createdAt', 'rev', 'proof'])
+        && d.drawId is string && d.drawId.matches('[A-Za-z0-9_-]{8,40}')
+        && d.participantsRev == p.rev
+        && a is map && a.size() == ids.size() && a.keys().toSet() == ids.toSet() && a.values().toSet() == ids.toSet()
+        && notSelf(a, ids, 0) && notSelf(a, ids, 1) && notSelf(a, ids, 2) && notSelf(a, ids, 3) && notSelf(a, ids, 4)
+        && notSelf(a, ids, 5) && notSelf(a, ids, 6) && notSelf(a, ids, 7) && notSelf(a, ids, 8) && notSelf(a, ids, 9)
+        && notSelf(a, ids, 10) && notSelf(a, ids, 11) && notSelf(a, ids, 12) && notSelf(a, ids, 13) && notSelf(a, ids, 14)
+        && notSelf(a, ids, 15) && notSelf(a, ids, 16) && notSelf(a, ids, 17) && notSelf(a, ids, 18) && notSelf(a, ids, 19)
+        && notSelf(a, ids, 20) && notSelf(a, ids, 21) && notSelf(a, ids, 22) && notSelf(a, ids, 23) && notSelf(a, ids, 24)
+        && notSelf(a, ids, 25) && notSelf(a, ids, 26) && notSelf(a, ids, 27) && notSelf(a, ids, 28) && notSelf(a, ids, 29)
+        && d.createdAt == request.time;
+    }
+
+    match /groups/{g}/meta/participants {
+      allow read: if groupOk(g);
+      allow create, update: if groupOk(g) && organizerSigned('participants') && validParticipants(request.resource.data);
+    }
+
+    match /groups/{g}/meta/draw {
+      allow read: if groupOk(g);
+      allow create, update: if groupOk(g) && organizerSigned('draw') && validDraw(g, request.resource.data);
+    }
+
     match /groups/{g}/profiles/{id} {
       allow read: if groupOk(g);
       allow create, update: if groupOk(g)
         && id.matches('[A-Za-z0-9]{1,40}')
         && validProfile(request.resource.data, id);
+      // Same trust as editing: anyone with the passcode (no per-person ownership).
+      allow delete: if groupOk(g);
     }
   }
 }

@@ -6,37 +6,139 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <title>Secret Snowflake</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23c56b3d' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-0.5 -0.5 16 16' shape-rendering='crispEdges'><path fill='%23c56b3d' d='M6 0h3v1h-3zM1 1h2v1h-2zM7 1h1v1h-1zM12 1h2v1h-2zM1 2h3v1h-3zM5 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM11 2h3v1h-3zM2 3h2v1h-2zM6 3h3v1h-3zM11 3h2v1h-2zM7 4h1v1h-1zM2 5h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM0 6h1v1h-1zM3 6h1v1h-1zM6 6h3v1h-3zM11 6h1v1h-1zM14 6h1v1h-1zM0 7h7v1h-7zM8 7h7v1h-7zM0 8h1v1h-1zM3 8h1v1h-1zM6 8h3v1h-3zM11 8h1v1h-1zM14 8h1v1h-1zM2 9h1v1h-1zM5 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM7 10h1v1h-1zM2 11h2v1h-2zM6 11h3v1h-3zM11 11h2v1h-2zM1 12h3v1h-3zM5 12h1v1h-1zM7 12h1v1h-1zM9 12h1v1h-1zM11 12h3v1h-3zM1 13h2v1h-2zM7 13h1v1h-1zM12 13h2v1h-2zM6 14h3v1h-3z'/></svg>">
   <link rel="stylesheet" href="css/styles.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
-    <h1 class="brand"><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#c56b3d" d="M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z"/></svg>Secret Snowflake</h1>
-    <button type="button" id="leave" class="btn btn-ghost" hidden>Leave</button>
+    <h1 class="brand"><svg class="sparkle" viewBox="0 0 15 15" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><path fill="#c56b3d" d="M6 0h3v1h-3zM1 1h2v1h-2zM7 1h1v1h-1zM12 1h2v1h-2zM1 2h3v1h-3zM5 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM11 2h3v1h-3zM2 3h2v1h-2zM6 3h3v1h-3zM11 3h2v1h-2zM7 4h1v1h-1zM2 5h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM0 6h1v1h-1zM3 6h1v1h-1zM6 6h3v1h-3zM11 6h1v1h-1zM14 6h1v1h-1zM0 7h7v1h-7zM8 7h7v1h-7zM0 8h1v1h-1zM3 8h1v1h-1zM6 8h3v1h-3zM11 8h1v1h-1zM14 8h1v1h-1zM2 9h1v1h-1zM5 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM7 10h1v1h-1zM2 11h2v1h-2zM6 11h3v1h-3zM11 11h2v1h-2zM1 12h3v1h-3zM5 12h1v1h-1zM7 12h1v1h-1zM9 12h1v1h-1zM11 12h3v1h-3zM1 13h2v1h-2zM7 13h1v1h-1zM12 13h2v1h-2zM6 14h3v1h-3z"/></svg>Secret Snowflake</h1>
+    <p id="session" class="session" hidden>
+      <span id="session-label">Signed in to the group</span><span aria-hidden="true">·</span>
+      <button type="button" id="leave" class="btn btn-ghost btn-small">Leave</button>
+    </p>
   </header>
 
   <main id="main" tabindex="-1">
     <p id="notice" class="msg msg-error notice" role="alert" hidden></p>
     <section id="gate" class="panel gate" aria-labelledby="gate-title">
       <h2 id="gate-title">Welcome to the gift exchange</h2>
-      <p>Enter the group passcode your organizer shared with you.</p>
+      <p id="gate-intro">Enter the group passcode your organizer shared with you.</p>
       <form id="gate-form" novalidate>
-        <label for="passcode">Group passcode</label>
+        <label id="passcode-label" for="passcode">Group passcode</label>
         <input id="passcode" name="passcode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
         <p id="gate-error" class="msg msg-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block">Enter</button>
       </form>
+      <p class="small-link"><a href="#/create" class="btn btn-ghost btn-small">Start a new room</a></p>
+    </section>
+
+    <section id="view-create" hidden aria-labelledby="create-title">
+      <a href="#/" class="btn btn-ghost back">Back</a>
+      <form id="create-form" class="panel" novalidate>
+        <h2 id="create-title">Start a new room</h2>
+        <p class="muted intro">A room is a gift exchange of its own, with its own link and passcode. It closes 55 days after you start it, and everything in it is deleted.</p>
+        <label for="c-name">Room name <span class="hint">(optional, part of the link)</span></label>
+        <input id="c-name" type="text" maxlength="40" autocomplete="off">
+        <label for="c-passcode">Passcode for the room <span class="hint">(at least 12 characters)</span></label>
+        <div class="org-add">
+          <input id="c-passcode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button id="c-passcode-suggest" type="button" class="btn btn-secondary">Suggest</button>
+        </div>
+        <label for="c-people">Who is taking part? <span class="hint">(one name per line, 2 to 30)</span></label>
+        <textarea id="c-people" rows="6" autocomplete="off"></textarea>
+        <label for="c-org">Organizer's code <span class="hint">(only you type it, on the Organizer screen, to change the list and run the draw; 5+ words or 24+ characters, at least 10 different characters, not the passcode)</span></label>
+        <div class="org-add">
+          <input id="c-org" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button id="c-org-suggest" type="button" class="btn btn-secondary">Suggest</button>
+        </div>
+        <p id="create-status" class="msg" role="status"></p>
+        <p id="create-error" class="msg msg-error" role="alert" hidden></p>
+        <button id="create-save" type="submit" class="btn btn-primary btn-block">Start the room</button>
+      </form>
+    </section>
+
+    <section id="view-created" hidden aria-labelledby="created-title">
+      <div class="panel">
+        <h2 id="created-title">Your room is ready</h2>
+        <p>Send everyone the link and the passcode, separately if you can. Write all three down now: this page shows them only once, and a lost passcode or organizer's code cannot be recovered.</p>
+        <label for="s-link">Room link</label>
+        <div class="org-add">
+          <input id="s-link" type="text" readonly>
+          <button type="button" class="btn btn-secondary copy" data-copy="s-link" aria-label="Copy the room link">Copy</button>
+        </div>
+        <label for="s-passcode">Passcode to share</label>
+        <div class="org-add">
+          <input id="s-passcode" type="text" readonly>
+          <button type="button" class="btn btn-secondary copy" data-copy="s-passcode" aria-label="Copy the passcode">Copy</button>
+        </div>
+        <label for="s-org">Your organizer's code <span class="hint">(keep it to yourself)</span></label>
+        <div class="org-add">
+          <input id="s-org" type="text" readonly>
+          <button type="button" class="btn btn-secondary copy" data-copy="s-org" aria-label="Copy the organizer's code">Copy</button>
+        </div>
+        <p id="created-expiry" class="msg"></p>
+        <p id="created-warning" class="msg msg-error" role="alert" hidden></p>
+        <a id="created-open" class="btn btn-primary btn-block">Open the room</a>
+      </div>
+    </section>
+
+    <section id="view-who" class="panel gate" hidden aria-labelledby="who-title">
+      <h2 id="who-title">Who are you?</h2>
+      <p>Pick your name from the list.</p>
+      <form id="who-form" novalidate>
+        <label for="who">Your name</label>
+        <select id="who" name="who" required></select>
+        <p id="who-error" class="msg msg-error" role="alert" hidden></p>
+        <button id="who-submit" type="submit" class="btn btn-primary btn-block">Continue</button>
+      </form>
+      <p class="small-link"><a href="#/organizer" class="btn btn-ghost btn-small">Organizer</a></p>
     </section>
 
     <section id="view-list" hidden aria-labelledby="list-title">
+      <p id="room-info" class="msg"></p>
+      <section id="me-panel" class="panel me" hidden aria-labelledby="me-title">
+        <h2 id="me-title"></h2>
+        <p id="me-reveal" role="status"></p>
+        <a id="me-edit" class="btn btn-secondary btn-block"></a>
+      </section>
       <div class="row-between">
         <h2 id="list-title">Everyone</h2>
-        <a href="#/new" class="btn btn-primary">Add profile</a>
+        <a id="list-add" href="#/new" class="btn btn-primary">Add profile</a>
       </div>
       <p id="list-status" class="msg" role="status"></p>
       <ul id="cards" class="cards"></ul>
+      <p class="small-link"><a href="#/organizer" class="btn btn-ghost btn-small">Organizer</a></p>
+    </section>
+
+    <section id="view-organizer" hidden aria-labelledby="org-title">
+      <a href="#/" class="btn btn-ghost back">Back to everyone</a>
+      <form id="org-form" class="panel" novalidate>
+        <h2 id="org-title">Organizer</h2>
+        <p class="muted intro">Only the organizer code can save the list or run the draw.</p>
+        <label for="org-code">Organizer code</label>
+        <input id="org-code" name="org-code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+        <fieldset>
+          <legend>Participants <span class="hint">(2 to 30, one per person)</span></legend>
+          <ul id="org-people" class="org-people"></ul>
+          <label for="org-add">Add a person</label>
+          <div class="org-add">
+            <input id="org-add" type="text" maxlength="60" autocomplete="off">
+            <button id="org-add-btn" type="button" class="btn btn-secondary">Add</button>
+          </div>
+        </fieldset>
+        <p id="org-status" class="msg" role="status"></p>
+        <p id="org-error" class="msg msg-error" role="alert" hidden></p>
+        <button id="org-save" type="submit" class="btn btn-primary btn-block">Save participants</button>
+
+        <h3>Draw</h3>
+        <p id="org-draw-status" class="msg"></p>
+        <p id="draw-status" class="msg" role="status"></p>
+        <p id="draw-error" class="msg msg-error" role="alert" hidden></p>
+        <button id="org-draw" type="button" class="btn btn-primary btn-block">Start draw</button>
+      </form>
     </section>
 
     <section id="view-profile" hidden aria-labelledby="profile-name">
@@ -103,9 +205,11 @@
         <p id="edit-status" class="msg" role="status"></p>
         <p id="edit-error" class="msg msg-error" role="alert" hidden></p>
         <button id="edit-save" type="submit" class="btn btn-primary btn-block">Save profile</button>
+        <button id="edit-delete" type="button" class="btn btn-danger btn-block" hidden>Delete profile</button>
       </form>
     </section>
   </main>
+
 
   <dialog id="lightbox" aria-label="Photo">
     <img id="lightbox-img" alt="">

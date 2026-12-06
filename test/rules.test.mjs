@@ -61,12 +61,13 @@ test('firestore: right group can create, update, get and list', async () => {
 
 // The photos key S appears in every photo link, so it must not unlock Firestore.
 for (const [label, key] of [['wrong passcode', WRONG_G], ['photos key S used as group id', S]]) {
-  test(`firestore: ${label} is denied get, list and write`, async () => {
+  test(`firestore: ${label} is denied get, list, write and delete`, async () => {
     await seedProfile(key);
     await assertFails(profileRef(key).get());
     await assertFails(db.collection('groups').doc(key).collection('profiles').get());
     await assertFails(profileRef(key).set(profile()));
     await assertFails(profileRef(key, 'new1').set(profile()));
+    await assertFails(profileRef(key).delete());
   });
 }
 
@@ -76,9 +77,10 @@ test('firestore: paths outside groups/{G}/profiles are denied', async () => {
   await assertFails(db.collection('groups').doc(G).collection('other').doc('x').set({ a: 1 }));
 });
 
-test('firestore: profile delete is denied even for the right group', async () => {
+test('firestore: right group can delete a profile', async () => {
   await seedProfile(G);
-  await assertFails(profileRef(G).delete());
+  await assertSucceeds(profileRef(G).delete());
+  assert.equal((await assertSucceeds(profileRef(G).get())).exists, false);
 });
 
 // notes is optional: a profile without it (saved before the field existed) must stay writable.
