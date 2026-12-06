@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // SETUP.md: replace both placeholders in the console copy only.
+    function groupOk(g) {
+      return g == 'REPLACE_WITH_PASSCODE_SHA256';
+    }
+
+    // A separate key for Storage paths, so a forwarded photo link does not reveal the Firestore key.
+    function photosKey() {
+      return 'REPLACE_WITH_PHOTOS_SHA256';
+    }
+
+    function isColor(c) {
+      return c is string && c.matches('#[0-9a-fA-F]{6}');
+    }
+
+    // Rules have no loops, so each photo slot is checked by index.
+    function photoOk(photos, i, id) {
+      return i >= photos.size()
+        || (photos[i] is string
+            && photos[i].matches('photos/' + photosKey() + '/' + id + '/[A-Za-z0-9_-]{1,40}[.]jpg'));
+    }
+
+    function validProfile(d, id) {
+      let fields = ['name', 'allergies', 'color1', 'color2', 'photos', 'updatedAt'];
+      return d.keys().hasOnly(fields) && d.keys().hasAll(fields)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.allergies is string && d.allergies.size() <= 500
+        && isColor(d.color1) && isColor(d.color2)
+        && d.photos is list && d.photos.size() <= 12
+        && photoOk(d.photos, 0, id) && photoOk(d.photos, 1, id)
+        && photoOk(d.photos, 2, id) && photoOk(d.photos, 3, id)
+        && photoOk(d.photos, 4, id) && photoOk(d.photos, 5, id)
+        && photoOk(d.photos, 6, id) && photoOk(d.photos, 7, id)
+        && photoOk(d.photos, 8, id) && photoOk(d.photos, 9, id)
+        && photoOk(d.photos, 10, id) && photoOk(d.photos, 11, id)
+        && d.updatedAt == request.time;
+    }
+
+    match /groups/{g}/profiles/{id} {
+      allow read: if groupOk(g);
+      allow create, update: if groupOk(g)
+        && id.matches('[A-Za-z0-9]{1,40}')
+        && validProfile(request.resource.data, id);
+    }
+  }
+}

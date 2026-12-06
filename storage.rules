@@ -1,0 +1,19 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /photos/{s}/{allPaths=**} {
+      // SETUP.md: replace with the photos hash (not the passcode hash), in the console only.
+      function photosOk() {
+        return s == 'REPLACE_WITH_PHOTOS_SHA256';
+      }
+
+      allow read, delete: if photosOk();
+      // The site only uploads resized JPEGs, so nothing else (e.g. scriptable SVG) may be hosted here.
+      allow create, update: if photosOk()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.name.matches('photos/' + s + '/[A-Za-z0-9]{1,40}/[A-Za-z0-9_-]{1,40}[.]jpg');
+    }
+  }
+}

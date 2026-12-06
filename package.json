@@ -1,0 +1,16 @@
+{
+  "name": "secretsnowflake",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore,storage --project demo-secretsnowflake \"node --test test/rules.test.mjs\"",
+    "dev": "firebase emulators:exec --only firestore,storage --project demo-secretsnowflake \"node test/dev.mjs\"",
+    "e2e": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.4.0",
+    "firebase-tools": "15.38.1",
+    "playwright": "1.65.2"
+  }
+}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Secret Snowflake</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23e0463a' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/></svg>">
+  <link rel="stylesheet" href="css/styles.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <h1 class="brand"><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#e0463a" d="M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z"/></svg>Secret Snowflake</h1>
+    <button type="button" id="leave" class="btn btn-ghost" hidden>Leave</button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <p id="notice" class="msg msg-error notice" role="alert" hidden></p>
+    <section id="gate" class="panel gate" aria-labelledby="gate-title">
+      <h2 id="gate-title">Welcome to the gift exchange</h2>
+      <p>Enter the group passcode your organizer shared with you.</p>
+      <form id="gate-form" novalidate>
+        <label for="passcode">Group passcode</label>
+        <input id="passcode" name="passcode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <p id="gate-error" class="msg msg-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Enter</button>
+      </form>
+    </section>
+
+    <section id="view-list" hidden aria-labelledby="list-title">
+      <div class="row-between">
+        <h2 id="list-title">Everyone</h2>
+        <a href="#/new" class="btn btn-primary">Add profile</a>
+      </div>
+      <p id="list-status" class="msg" role="status"></p>
+      <ul id="cards" class="cards"></ul>
+    </section>
+
+    <section id="view-profile" hidden aria-labelledby="profile-name">
+      <a href="#/" class="btn btn-ghost back">Back to everyone</a>
+      <article class="panel">
+        <h2 id="profile-name"></h2>
+        <dl class="facts">
+          <dt>Favorite colors</dt>
+          <dd id="profile-colors" class="swatches"></dd>
+          <dt>Allergies</dt>
+          <dd id="profile-allergies"></dd>
+        </dl>
+        <h3>Photos</h3>
+        <p id="profile-nophotos" class="muted" hidden>No photos yet.</p>
+        <ul id="gallery" class="gallery"></ul>
+        <a id="profile-edit" class="btn btn-primary btn-block">Edit this profile</a>
+      </article>
+    </section>
+
+    <section id="view-edit" hidden aria-labelledby="edit-title">
+      <a id="edit-cancel" href="#/" class="btn btn-ghost back">Cancel</a>
+      <form id="edit-form" class="panel" novalidate>
+        <h2 id="edit-title">Add profile</h2>
+
+        <label for="f-name">Name</label>
+        <input id="f-name" name="name" type="text" maxlength="60" autocomplete="name" required>
+
+        <label for="f-allergies">Allergies <span class="hint">(or "none")</span></label>
+        <textarea id="f-allergies" name="allergies" rows="3" maxlength="500"></textarea>
+
+        <fieldset class="colors">
+          <legend>Two favorite colors</legend>
+          <div class="color-row">
+            <label for="f-color1-pick">Color 1 picker</label>
+            <input id="f-color1-pick" type="color" value="#c8102e">
+            <label for="f-color1-hex">Color 1 hex</label>
+            <input id="f-color1-hex" class="hex" type="text" value="#c8102e" maxlength="7" inputmode="text"
+                   autocapitalize="off" spellcheck="false" aria-describedby="f-color1-err">
+            <p id="f-color1-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
+          </div>
+          <div class="color-row">
+            <label for="f-color2-pick">Color 2 picker</label>
+            <input id="f-color2-pick" type="color" value="#0b6e4f">
+            <label for="f-color2-hex">Color 2 hex</label>
+            <input id="f-color2-hex" class="hex" type="text" value="#0b6e4f" maxlength="7" inputmode="text"
+                   autocapitalize="off" spellcheck="false" aria-describedby="f-color2-err">
+            <p id="f-color2-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Photos <span class="hint">(up to 12)</span></legend>
+          <ul id="edit-photos" class="thumbs"></ul>
+          <input id="f-photos" class="visually-hidden" type="file" accept="image/*" multiple>
+          <label for="f-photos" class="btn btn-secondary btn-block file-btn">Add photos</label>
+        </fieldset>
+
+        <p id="edit-status" class="msg" role="status"></p>
+        <p id="edit-error" class="msg msg-error" role="alert" hidden></p>
+        <button id="edit-save" type="submit" class="btn btn-primary btn-block">Save profile</button>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="lightbox" aria-label="Photo">
+    <img id="lightbox-img" alt="">
+    <div class="lightbox-bar">
+      <button type="button" id="lightbox-prev" class="btn btn-secondary">Previous</button>
+      <button type="button" id="lightbox-close" class="btn btn-primary">Close</button>
+      <button type="button" id="lightbox-next" class="btn btn-secondary">Next</button>
+    </div>
+  </dialog>
+</body>
+</html>
