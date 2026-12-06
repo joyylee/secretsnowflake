@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore,storage --project demo-secretsnowflake \"node --test --test-concurrency=1 test/draw.test.mjs test/icons.test.mjs test/meta.test.mjs test/room-form.test.mjs test/rooms-backend.test.mjs test/rooms.test.mjs test/rules.test.mjs\"",
+    "test": "firebase emulators:exec --only firestore,storage --project demo-secretsnowflake \"node --test --test-concurrency=1 test/draw.test.mjs test/icons.test.mjs test/meta.test.mjs test/profiles.test.mjs test/room-form.test.mjs test/rooms-backend.test.mjs test/rooms.test.mjs test/rules.test.mjs\"",
     "dev": "firebase emulators:exec --only firestore,storage --project demo-secretsnowflake \"node test/dev.mjs\"",
     "e2e": "node test/e2e.mjs && node test/e2e-draw.mjs && node test/e2e-rooms.mjs"
   },

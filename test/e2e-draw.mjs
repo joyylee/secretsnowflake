@@ -263,7 +263,18 @@ await member.waitForFunction((id) => location.hash === `#/p/${id}`, diProfile);
 await member.getByRole('heading', { name: 'Di', exact: true }).waitFor();
 assert.equal(await member.getByRole('link', { name: 'Edit this profile' }).isVisible(), true);
 assert.equal(await member.locator('#edit-delete').isHidden(), true);
-step('as Di, Bo\'s profile has no "Edit this profile" and a typed #/edit/<Bo> opens Di\'s own profile instead; Di\'s own profile keeps it');
+await member.goBack();
+await member.waitForFunction((id) => location.hash === `#/p/${id}`, boProfile);
+await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+for (const gone of ['#/p/goneProf', '#/edit/goneProf']) {
+  await member.evaluate((h) => { location.hash = h; }, gone);
+  await member.getByRole('heading', { name: 'Everyone' }).waitFor();
+  assert.equal(await member.evaluate(() => location.hash), '#/');
+  await member.goBack();
+  await member.waitForFunction((id) => location.hash === `#/p/${id}`, boProfile);
+  await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+}
+step('as Di, Bo\'s profile has no "Edit this profile" and a typed #/edit/<Bo> opens Di\'s own profile instead (Back returns to Bo\'s); Di\'s own profile keeps it; a missing profile or its edit link goes to the list, and Back returns to Bo\'s');
 await member.getByRole('link', { name: 'Back to everyone' }).click();
 await asAdmin((group) => seedProfile(group, 'diOld', 'di', new Date('2020-01-01')));
 const diGiver = participants.people[Object.keys(draw.assignments).find((g) => draw.assignments[g] === idOf(participants, 'Di'))];
@@ -614,12 +625,12 @@ const autoLabel = async (name) => (await pickOf(name)).locator('option').first()
 assert.deepEqual([await autoLabel('Kat'), await autoLabel('Lee'), await autoLabel('Mo')], ['Auto: Katherine', 'Auto: Leland', 'Auto: Mo']);
 assert.equal(await (await pickOf('Lee')).getAttribute('aria-label'), 'Person 2 profile');
 await (await row(tabA, 'Mystery Elf')).getByRole('button', { name: /^Remove person/ }).click();
-// Katherine (Kat's own id), Leland (tagged Lee) and Mo (matched by name) belong to someone on the list, so only their
-// owner is offered them.
+// Katherine (Kat's own id) and Leland (tagged Lee) belong to someone on the list, so only their owner is offered them.
+// Mo is only matched by name, so everyone is offered it.
 const offeredTo = async (name) => (await pickOf(name)).locator('option').allTextContents();
 assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
-assert.deepEqual(await offeredTo('Kat'), ['Auto: Katherine', 'Katherine', 'Mystery Elf', 'None (show no profile)']);
-assert.deepEqual(await offeredTo('Lee'), ['Auto: Leland', 'Leland', 'Mystery Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Kat'), ['Auto: Katherine', 'Katherine', 'Mo', 'Mystery Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Lee'), ['Auto: Leland', 'Leland', 'Mo', 'Mystery Elf', 'None (show no profile)']);
 assert.deepEqual(await offeredTo('Mo'), ['Auto: Mo', 'Mo', 'Mystery Elf', 'None (show no profile)']);
 assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
 await (await pickOf('Lee')).selectOption({ label: 'Mystery Elf' });
@@ -633,7 +644,7 @@ assert.equal(await linksDoc(tabA), null);
 await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
 const dialogs32 = tabA.dialogs.length;
 await tabA.getByRole('button', { name: 'Save profile links' }).click();
-await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed; the profile shown changed for Lee, Mo.', { exact: true }).waitFor();
 await idle(tabA);
 assert.equal(tabA.dialogs.length, dialogs32, 'no re-draw warning');
 assert.deepEqual(await meta(tabA), metaBefore32, 'the list and the draw are untouched');
@@ -643,7 +654,7 @@ assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
 assert.equal(await drawStatus(tabA), 'Draw done for 3 people.');
 assert.equal(await overflows(tabA), false);
 await shot32(tabA, 'organizer');
-step('the organizer screen has a "Profile" dropdown per person (Auto shows what it links to; profiles owned by another person on the list are not offered); a wrong code saves nothing; "Save profile links" stores Lee -> "Mystery Elf" and Mo -> None in meta/links without touching the list or the draw');
+step('the organizer screen has a "Profile" dropdown per person (Auto shows what it links to; profiles owned by another person on the list are not offered, a name match is); a wrong code saves nothing; "Save profile links" stores Lee -> "Mystery Elf" and Mo -> None in meta/links without touching the list or the draw');
 
 await signIn(member, 'Kat');
 assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Lee', '#/p/oddProf']);
@@ -663,7 +674,7 @@ assert.equal(await (await pickOf('Mo')).inputValue(), 'none');
 await (await pickOf('Lee')).selectOption('');
 await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
 await tabA.getByRole('button', { name: 'Save profile links' }).click();
-await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed; the profile shown changed for Lee.', { exact: true }).waitFor();
 await idle(tabA);
 const resaved32 = await linksDoc(tabA);
 assert.deepEqual([resaved32.links, resaved32.rev], [{ mo: 'none' }, 2]);
@@ -672,8 +683,8 @@ await signIn(member, 'Kat');
 assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Lee', '#/p/leeTagged']);
 step('the saved hand links come back on the organizer screen; setting Lee back to Auto (links rev 2) links Kat\'s match to "Leland" again');
 
-// Profiles that "Auto" gives to someone without a tag: Bo's, linked by the list, and Cy's, made under Cy's own id.
-// Neither is offered to Di. Then a hand link from Di to Bo's (now tagged) profile, as saved before that check: it is
+// Profiles that "Auto" gives to someone without a tag: Bo's, linked by the list, is offered to Di (a list link may be
+// a saved name match, so a hand link can take it); Cy's, made under Cy's own id, is not. Then a hand link from Di to Bo's (now tagged) profile, as saved before that check: it is
 // ignored, and the organizer sees Di as "Auto" with a note and a "Save profile links" that drops it.
 const seed33 = (boExtra, links) => asAdmin(async (group) => {
   await seedProfile(group, 'boProf', 'Bo', new Date('2026-01-01'), boExtra);
@@ -695,10 +706,10 @@ const reopenOrganizer = async (rows) => {
 await seed33({});
 await reopenOrganizer(4);
 await (await row(tabA, 'Spare Elf')).getByRole('button', { name: /^Remove person/ }).click();
-assert.deepEqual(await offeredTo('Di'), ['Auto: no profile yet', 'Spare Elf', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Di'), ['Auto: no profile yet', 'Bo', 'Spare Elf', 'None (show no profile)']);
 assert.deepEqual(await offeredTo('Bo'), ['Auto: Bo', 'Bo', 'Spare Elf', 'None (show no profile)']);
-assert.deepEqual(await offeredTo('Cy'), ['Auto: Snowy', 'Snowy', 'Spare Elf', 'None (show no profile)']);
-step('Bo\'s untagged profile (linked by the list) and Cy\'s untagged own-id profile are not offered to Di');
+assert.deepEqual(await offeredTo('Cy'), ['Auto: Snowy', 'Bo', 'Snowy', 'Spare Elf', 'None (show no profile)']);
+step('Bo\'s untagged profile (linked by the list) is offered to everyone; Cy\'s untagged own-id profile is not offered to Di');
 
 await seed33({ participant: 'bo' }, { di: 'boProf' });
 await signIn(member, 'Di');
@@ -722,6 +733,310 @@ assert.deepEqual((await linksDoc(tabA)).links, {});
 assert.equal(await (await row(tabA, 'Di')).locator('.hint').textContent(), 'No profile yet');
 assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
 step('a stored hand link from Di to Bo\'s profile is ignored: Di gets "Add my profile", Bo\'s reveal of Di shows no profile, and the organizer sees Di as "Auto" with a note; "Save profile links" shows and drops the link');
+
+// A wrong name match: Samantha made the untagged profile "Sam" before the list had both Sam and Samantha. A hand link
+// takes a profile that only a name match gives to someone, but never one under an own id (Cy's "Snowy") or a tag
+// (Di's "Dee", and "Cy Old", tagged Cy although Cy's own profile comes first).
+await asAdmin(async (group) => {
+  await seedProfile(group, 'samProf', 'Sam', new Date('2026-01-01'));
+  await seedProfile(group, 'pcy', 'Snowy', new Date('2026-01-01'));
+  await seedProfile(group, 'cyOld', 'Cy Old', new Date('2025-01-01'), { participant: 'cy' });
+  await seedProfile(group, 'diTag', 'Dee', new Date('2026-01-01'), { participant: 'di' });
+  await group.collection('meta').doc('participants').set({
+    people: { sam: 'Sam', samantha: 'Samantha', cy: 'Cy', di: 'Di' }, profiles: {}, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { sam: 'samantha', samantha: 'cy', cy: 'di', di: 'sam' }, drawId: 'seededDraw37', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+  await group.collection('meta').doc('links').set({ links: { samantha: 'pcy' }, rev: 1, proof: 'seeded', updatedAt: new Date() });
+}, { clear: true });
+await signIn(member, 'Samantha');
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Cy', '#/p/pcy']);
+await reopenOrganizer(4);
+assert.equal(await (await row(tabA, 'Samantha')).locator('.hint').textContent(),
+  'No profile yet. The old link to "Snowy" is ignored: that profile is someone else\'s.');
+assert.deepEqual(await offeredTo('Samantha'), ['Auto: no profile yet', 'Sam', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Sam'), ['Auto: Sam', 'Sam', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Di'), ['Auto: Dee', 'Dee', 'Sam', 'None (show no profile)']);
+assert.deepEqual(await offeredTo('Cy'), ['Auto: Snowy', 'Cy Old', 'Sam', 'Snowy', 'None (show no profile)']);
+await (await pickOf('Samantha')).selectOption({ label: 'Sam' });
+await (await pickOf('Sam')).selectOption({ label: 'Sam' });
+const twiceHint = ' "Sam" is picked for Sam and Samantha, so only Sam gets it. Pick it for one person only.';
+assert.equal(await (await row(tabA, 'Sam')).locator('.hint').textContent(), `Has a profile.${twiceHint}`);
+assert.equal(await (await row(tabA, 'Samantha')).locator('.hint').textContent(), `No profile yet.${twiceHint}`);
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgError(tabA).getByText('"Sam" is picked for both Sam and Samantha. A profile can belong to one person only.', { exact: true }).waitFor();
+assert.deepEqual((await linksDoc(tabA)).links, { samantha: 'pcy' });
+await (await pickOf('Sam')).selectOption('');
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText(/^Profile links saved\. Nobody's match changed; the profile shown changed for (Sam, Samantha|Samantha, Sam)\.$/).waitFor();
+await idle(tabA);
+assert.deepEqual((await linksDoc(tabA)).links, { samantha: 'samProf' });
+assert.equal(await autoLabel('Sam'), 'Auto: no profile yet');
+assert.equal(await (await row(tabA, 'Sam')).locator('.hint').textContent(), 'No profile yet');
+step('a stored hand link to Cy\'s own-id profile is ignored, and own-id and tagged profiles are not offered to others; Samantha can be hand-linked to "Sam", a profile only a name match gives to Sam; picking it for both warns on both rows and is refused on save; after the save Sam\'s row shows "Auto: no profile yet"');
+
+await signIn(member, 'Sam');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Samantha', '#/p/samProf']);
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+await signIn(member, 'Di');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Sam. They haven\'t made a profile yet.', null]);
+await signIn(member, 'Samantha');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/samProf']);
+await signIn(member, 'Sam');
+await member.getByRole('link', { name: 'Add my profile' }).click();
+await member.getByRole('heading', { name: 'Add profile' }).waitFor();
+assert.equal(await member.getByLabel('Name', { exact: true }).inputValue(), 'Sam');
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Sam', exact: true }).waitFor();
+assert.equal(await member.evaluate(() => location.hash), '#/p/psam');
+await member.getByRole('link', { name: 'Back to everyone' }).click();
+await member.waitForFunction(() => document.getElementById('me-edit').textContent === 'Edit my profile');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Samantha', '#/p/samProf']);
+await signIn(member, 'Di');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Sam', '#/p/psam']);
+await reopenOrganizer(4);
+assert.deepEqual(await (await pickOf('Samantha')).evaluate((s) => [s.value, s.selectedIndex]), ['samProf', 1]);
+assert.equal(await (await row(tabA, 'Samantha')).locator('.hint').textContent(), 'Has a profile');
+assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
+step('with that hand link Samantha\'s giver (Sam) sees "Sam" as hers and Samantha edits it as hers; Sam shows no profile to his giver until he adds his own; the stored link is not stale');
+
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/diTag']);
+await signIn(member, 'Cy');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/pcy']);
+assert.equal(await askDelete(member, 'Snowy', true), 'Delete Snowy\'s profile and photos? This cannot be undone.\n\n'
+  + 'Cy is in the draw; their Secret Snowflake will see another of their profiles instead.');
+await member.getByRole('heading', { name: 'Everyone' }).waitFor();
+await signIn(member, 'Cy');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/cyOld']);
+await signIn(member, 'Di');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/diTag']);
+await signIn(member, 'Samantha');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/samProf']);
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Cy', '#/p/cyOld']);
+step('Cy deletes "Snowy" (the warning names Cy, who falls back to "Cy Old", tagged with Cy\'s id); nobody else\'s profile moves');
+
+// The same wrong match through the organizer's own saves: saving the list links the untagged "Sam" to Sam (a name
+// match, now a list link); Samantha joins later, the organizer hand-links "Sam" to her, and later list saves keep it hers.
+await asAdmin((group) => seedProfile(group, 'samProf', 'Sam', new Date('2026-01-01')), { clear: true });
+tabA.answer = true;
+await reopenOrganizer(1);
+assert.deepEqual(await rowNames(tabA), ['Sam']);
+const addAndSave = async (name) => {
+  await tabA.getByLabel('Add a person').fill(name);
+  await tabA.getByLabel('Add a person').press('Enter');
+  await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+  await tabA.getByRole('button', { name: /^Save list and (re-)?draw$/ }).click();
+  await drawMsg(tabA).getByText(DRAW_DONE, { exact: true }).waitFor();
+  await idle(tabA);
+  return meta(tabA);
+};
+let ui37 = await addAndSave('Cy');
+assert.deepEqual(ui37.participants.profiles, { [idOf(ui37.participants, 'Sam')]: 'samProf' });
+ui37 = await addAndSave('Samantha');
+assert.deepEqual(ui37.participants.profiles, { [idOf(ui37.participants, 'Sam')]: 'samProf' });
+assert.deepEqual(await offeredTo('Samantha'), ['Auto: no profile yet', 'Sam', 'None (show no profile)']);
+await (await pickOf('Samantha')).selectOption({ label: 'Sam' });
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText(/^Profile links saved\. Nobody's match changed; the profile shown changed for (Sam, Samantha|Samantha, Sam)\.$/).waitFor();
+await idle(tabA);
+assert.deepEqual([await autoLabel('Sam'), await (await row(tabA, 'Sam')).locator('.hint').textContent()], ['Auto: no profile yet', 'No profile yet']);
+assert.equal(await (await row(tabA, 'Samantha')).locator('.hint').textContent(), 'Has a profile');
+ui37 = await addAndSave('Eve');
+const p37 = ui37.participants;
+assert.deepEqual(p37.profiles, {}, 'the list save does not give "Sam" back to Sam');
+assert.deepEqual([await autoLabel('Sam'), await (await pickOf('Samantha')).inputValue()], ['Auto: no profile yet', 'samProf']);
+const giverOf37 = (name) => p37.people[Object.keys(ui37.draw.assignments).find((g) => ui37.draw.assignments[g] === idOf(p37, name))];
+await signIn(member, giverOf37('Samantha'));
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Samantha', '#/p/samProf']);
+await signIn(member, giverOf37('Sam'));
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Sam. They haven\'t made a profile yet.', null]);
+await signIn(member, 'Sam');
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+await signIn(member, 'Samantha');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/samProf']);
+await reopenOrganizer(4);
+assert.deepEqual([await autoLabel('Sam'), await (await row(tabA, 'Sam')).locator('.hint').textContent()], ['Auto: no profile yet', 'No profile yet']);
+assert.deepEqual([await (await pickOf('Samantha')).inputValue(), await (await row(tabA, 'Samantha')).locator('.hint').textContent()], ['samProf', 'Has a profile']);
+assert.equal(await tabA.locator('#org-links-save').isHidden(), true);
+step('through the organizer\'s saves: the list save links "Sam" to Sam; after Samantha joins, a hand link gives "Sam" to her, Sam\'s row turns to "Auto: no profile yet" at once, and adding Eve saves the list without giving it back; both givers\' reveals match the organizer view');
+
+// Two stored hand links to one profile (written directly): the first person in list order gets it, the other falls
+// through, and both rows warn.
+const linksRev37 = (await linksDoc(tabA)).rev;
+await asAdmin((group) => group.collection('meta').doc('links').set({
+  links: { [idOf(p37, 'Samantha')]: 'samProf', [idOf(p37, 'Cy')]: 'samProf' }, rev: linksRev37 + 1, proof: 'seeded', updatedAt: new Date(),
+}));
+const order37 = (await meta(tabA)).participants;
+const [keeps, loses] = Object.keys(order37.people).map((id) => order37.people[id]).filter((n) => ['Samantha', 'Cy'].includes(n));
+await signIn(member, keeps);
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/samProf']);
+await signIn(member, loses);
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+await signIn(member, giverOf37(keeps));
+assert.equal(await reveal(member).locator('a').getAttribute('href'), '#/p/samProf');
+await signIn(member, giverOf37(loses));
+assert.equal(await reveal(member).locator('a').count(), 0);
+await reopenOrganizer(4);
+const dupHint = ` "Sam" is picked for ${keeps} and ${loses}, so only ${keeps} gets it. Pick it for one person only.`;
+assert.deepEqual([await (await row(tabA, keeps)).locator('.hint').textContent(), await (await row(tabA, loses)).locator('.hint').textContent()],
+  [`Has a profile.${dupHint}`, `No profile yet.${dupHint}`]);
+await shot32(tabA, 'stored-duplicate');
+step('two stored hand links to "Sam": the first person in list order gets it, the other gets "Add my profile" and shows no profile to their giver, and both organizer rows warn');
+
+// A list save that frees a profile: with Samantha and Cy removed, nobody hand-links "Sam" any more, so Sam gets it by
+// name at once, and the next list save stores it as his list link.
+await (await row(tabA, 'Samantha')).getByRole('button', { name: /^Remove person/ }).click();
+await (await row(tabA, 'Cy')).getByRole('button', { name: /^Remove person/ }).click();
+assert.deepEqual([await autoLabel('Sam'), await (await row(tabA, 'Sam')).locator('.hint').textContent()], ['Auto: no profile yet', 'No profile yet']);
+let freed37 = await addAndSave('Fay');
+assert.deepEqual(freed37.participants.profiles, {});
+assert.deepEqual([await autoLabel('Sam'), await (await row(tabA, 'Sam')).locator('.hint').textContent()], ['Auto: Sam', 'Has a profile']);
+freed37 = await addAndSave('Gus');
+assert.deepEqual(freed37.participants.profiles, { [idOf(freed37.participants, 'Sam')]: 'samProf' });
+await signIn(member, 'Sam');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/samProf']);
+step('removing both people who hand-linked "Sam" and saving the list gives it to Sam by name: his row shows "Auto: Sam" at once, and the next list save stores it as his list link');
+
+// A list link to a profile that someone else has since tagged is ignored: the organizer hand-links Bo's list-linked
+// profile to Di, Di saves it (now tagged with her id), and Di keeps it with her link back on Auto; Bo does not get it.
+await asAdmin(async (group) => {
+  await seedProfile(group, 'boProf', 'Bo', new Date('2026-01-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { bo: 'Bo', di: 'Di', cy: 'Cy' }, profiles: { bo: 'boProf' }, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { bo: 'di', di: 'cy', cy: 'bo' }, drawId: 'seededDraw37b', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+}, { clear: true });
+await reopenOrganizer(3);
+await (await pickOf('Di')).selectOption({ label: 'Bo' });
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText(/^Profile links saved\. Nobody's match changed; the profile shown changed for (Bo, Di|Di, Bo)\.$/).waitFor();
+await idle(tabA);
+await signIn(member, 'Di');
+await member.getByRole('link', { name: 'Edit my profile' }).click();
+await member.getByRole('heading', { name: 'Edit Bo', exact: true }).waitFor();
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+const boDoc = await member.evaluate(async (g) => (await import('./js/backend.js')).getProfile(g, 'boProf'), G);
+assert.equal(boDoc.participant, 'di');
+await reopenOrganizer(3);
+await (await pickOf('Di')).selectOption('');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText('Profile links saved. Nobody\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+assert.deepEqual([await autoLabel('Bo'), await (await row(tabA, 'Bo')).locator('.hint').textContent()], ['Auto: no profile yet', 'No profile yet']);
+assert.deepEqual([await autoLabel('Di'), await (await row(tabA, 'Di')).locator('.hint').textContent()], ['Auto: Bo', 'Has a profile']);
+await signIn(member, 'Bo');
+assert.deepEqual(await myProfileLink(member), ['Add my profile', '#/new/me']);
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Di', '#/p/boProf']);
+await signIn(member, 'Di');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/boProf']);
+await signIn(member, 'Cy');
+assert.deepEqual(await revealOf(member), ['Your Secret Snowflake is Bo. They haven\'t made a profile yet.', null]);
+step('Bo\'s list-linked profile, hand-linked to Di and saved by her (tagged Di), stays Di\'s with her link back on Auto; Bo\'s list link to it is ignored, so only Di has it, and the organizer rows match');
+
+// The same while the organizer screen stays open: Di saves the profile in another tab, and the organizer's next links
+// save reads the profiles again, so its notice and rows show what people get.
+await asAdmin(async (group) => {
+  await seedProfile(group, 'boProf', 'Bo', new Date('2026-01-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { bo: 'Bo', di: 'Di', cy: 'Cy' }, profiles: { bo: 'boProf' }, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { bo: 'di', di: 'cy', cy: 'bo' }, drawId: 'seededDraw37c', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+  await group.collection('meta').doc('links').set({ links: { di: 'boProf' }, rev: 1, proof: 'seeded', updatedAt: new Date() });
+}, { clear: true });
+await reopenOrganizer(3);
+assert.equal(await (await pickOf('Di')).inputValue(), 'boProf');
+await signIn(member, 'Di');
+await member.getByRole('link', { name: 'Edit my profile' }).click();
+await member.getByRole('heading', { name: 'Edit Bo', exact: true }).waitFor();
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+await (await pickOf('Di')).selectOption('');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText(/^Profile links saved\./).waitFor();
+await idle(tabA);
+assert.equal(await orgStatus(tabA).textContent(), 'Profile links saved. Nobody\'s match changed.');
+assert.deepEqual([await autoLabel('Bo'), await (await row(tabA, 'Bo')).locator('.hint').textContent()], ['Auto: no profile yet', 'No profile yet']);
+assert.deepEqual([await autoLabel('Di'), await (await row(tabA, 'Di')).locator('.hint').textContent()], ['Auto: Bo', 'Has a profile']);
+await signIn(member, 'Bo');
+await member.getByRole('link', { name: 'Add my profile' }).click();
+await member.getByRole('heading', { name: 'Add profile' }).waitFor();
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+assert.equal(await member.evaluate(() => location.hash), '#/p/pbo');
+await (await pickOf('Cy')).selectOption('none');
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabA).getByText(/^Profile links saved\./).waitFor();
+await idle(tabA);
+assert.equal(await orgStatus(tabA).textContent(), 'Profile links saved. Nobody\'s match changed.', 'Bo adding his own is not a links change');
+assert.match(await autoLabel('Bo'), /^Auto: Bo \(updated /);
+const open37 = await addAndSave('Eve');
+assert.deepEqual(open37.participants.profiles, { di: 'boProf', bo: 'pbo' });
+assert.deepEqual([await (await row(tabA, 'Bo')).locator('.hint').textContent(), await (await row(tabA, 'Di')).locator('.hint').textContent()], ['Has a profile', 'Has a profile']);
+step('with the organizer screen left open while Di saves Bo\'s list-linked profile (now tagged Di) and then Bo adds his own, each links save reads the profiles again: the notices say nobody\'s shown profile changed, the rows show what Bo and Di get, and the next list save links Bo to his own profile, not to Di\'s');
+
+// A list save reads the profiles again too: Bo adds his own while the screen is open, and the next list save (with no
+// links save before it) shows it on his row.
+await asAdmin(async (group) => {
+  await group.collection('meta').doc('participants').set({
+    people: { bo: 'Bo', di: 'Di', cy: 'Cy' }, profiles: {}, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { bo: 'di', di: 'cy', cy: 'bo' }, drawId: 'seededDraw37d', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+}, { clear: true });
+await reopenOrganizer(3);
+assert.equal(await autoLabel('Bo'), 'Auto: no profile yet');
+await signIn(member, 'Bo');
+await member.getByRole('link', { name: 'Add my profile' }).click();
+await member.getByRole('heading', { name: 'Add profile' }).waitFor();
+await member.getByRole('button', { name: 'Save profile' }).click();
+await member.getByRole('heading', { name: 'Bo', exact: true }).waitFor();
+await addAndSave('Eve');
+assert.deepEqual([await autoLabel('Bo'), await (await row(tabA, 'Bo')).locator('.hint').textContent()], ['Auto: Bo', 'Has a profile']);
+step('a list save also reads the profiles again: Bo adds his own while the organizer screen is open, and after the next list save his row shows it');
+
+// Two organizer tabs: tabB saves a new list while tabA is open, so tabA's rows are out of date and its links save is
+// refused instead of reporting changes worked out from the old list.
+await asAdmin(async (group) => {
+  await seedProfile(group, 'samProf', 'Sam', new Date('2026-01-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { sam: 'Sam', samantha: 'Samantha', cy: 'Cy' }, profiles: {}, rev: 1, proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { sam: 'samantha', samantha: 'cy', cy: 'sam' }, drawId: 'seededDraw37e', participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+  await group.collection('meta').doc('links').set({ links: { samantha: 'samProf' }, rev: 1, proof: 'seeded', updatedAt: new Date() });
+}, { clear: true });
+await reopenOrganizer(3);
+await tabB.evaluate(() => { location.hash = '#/'; });
+await tabB.evaluate(() => { location.hash = '#/organizer'; });
+await tabB.waitForFunction(() => document.querySelectorAll('#org-people input').length === 3);
+await (await row(tabB, 'Samantha')).getByRole('button', { name: /^Remove person/ }).click();
+await tabB.getByLabel('Add a person').fill('Eve');
+await tabB.getByLabel('Add a person').press('Enter');
+await tabB.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabB.locator('#org-save').click();
+await drawMsg(tabB).getByText(DRAW_DONE, { exact: true }).waitFor();
+await (await pickOf('Cy')).selectOption('none');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await tabA.getByRole('button', { name: 'Save profile links' }).click();
+await orgError(tabA).getByText('The profile links were not saved: someone else (another tab or device) saved the list since '
+  + 'this page loaded it. Reload this page to see the latest, then try again.', { exact: true }).waitFor();
+await idle(tabA);
+assert.deepEqual((await linksDoc(tabA)).links, { samantha: 'samProf' });
+assert.equal(await tabA.locator('#org-links-save').isDisabled(), false);
+step('with two organizer tabs, a links save on the tab whose list another tab has since saved is refused with "Reload this page", and the links stay as they were');
 
 // No profiles at all: the organizer types every name, and the first save draws.
 await asAdmin(async () => {}, { clear: true });

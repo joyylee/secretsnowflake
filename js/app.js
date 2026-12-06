@@ -7,6 +7,7 @@ import {
   passcodeProblem, organizerCodeProblem, attendeeNames, ORGANIZER_WORDS,
 } from './rooms.js';
 import { suggestWords } from './words.js';
+import { PROFILE_ID, sameName, newestFirst, profileNamed, profileSources as sourcesOf } from './profiles.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -294,43 +295,8 @@ function photoImg(path, alt, className) {
 }
 
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
-const PROFILE_ID = /^[A-Za-z0-9]{1,40}$/;
-const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const newestFirst = (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0);
-
-// Members cannot write the participants doc, so a profile made after the organizer saved the list is not linked
-// there; it is found by name instead (newest first), skipping profiles already linked to someone.
-function profileNamed(profiles, name, taken) {
-  return profiles.filter((p) => !taken.has(p.id) && PROFILE_ID.test(p.id) && sameName(p.name, name)).sort(newestFirst)[0];
-}
-
-// Participant id -> profile id, strongest first: the organizer's hand link (meta/links; 'none' = no profile), the
-// person's own id (ownProfileId), the list's link (participants.profiles), the newest profile tagged with their id,
-// then the name match above, which skips profiles one of the others gave to someone. autoOrName() is that order
-// without the hand link (the organizer's "Auto"), and owner() the person it gives a profile to. A hand link to a
-// profile deleted since, or owned by someone else, counts as no link (stale()), so it cannot take a profile away.
-function profileSources(profiles, list = roster, links = handLinks) {
-  const ids = new Set(profiles.map((p) => p.id));
-  const exists = (id) => typeof id === 'string' && ids.has(id);
-  const tagged = (pid) => profiles.filter((p) => p.participant === pid).sort(newestFirst)[0]?.id;
-  const auto = (pid) => [store.ownProfileId(pid), list.profiles[pid], tagged(pid)].find(exists);
-  const pids = Object.keys(list.people);
-  const taken = new Set(pids.map(auto).filter(Boolean));
-  const autoOrName = (pid) => auto(pid) ?? profileNamed(profiles, list.people[pid], taken)?.id;
-  const owners = new Map();
-  for (const pid of pids) {
-    const id = autoOrName(pid);
-    if (id && !owners.has(id)) owners.set(id, pid);
-  }
-  const owner = (id) => owners.get(id);
-  const stale = (pid) => exists(links[pid]) && ![undefined, pid].includes(owner(links[pid]));
-  const hand = (pid) => (links[pid] === 'none' ? null : [links[pid]].find((id) => exists(id) && !stale(pid)));
-  const resolve = (pid) => {
-    const h = hand(pid);
-    return h === undefined ? autoOrName(pid) : h ?? undefined;
-  };
-  return { resolve, auto, autoOrName, owner, stale };
-}
+// The current list and hand links by default (js/profiles.js has the rules).
+const profileSources = (profiles, list = roster, links = handLinks) => sourcesOf(profiles, list, links, store.ownProfileId);
 const profileResolver = (profiles) => profileSources(profiles).resolve;
 
 function renderWho() {
@@ -472,7 +438,7 @@ async function editableHere(id) {
 async function renderProfile(id) {
   const p = await loadProfile(id);
   if (p === undefined) return;
-  if (!p) { location.hash = '#/'; return; }
+  if (!p) { location.replace('#/'); return; }
   const editable = await editableHere(p.id);
   showView('view-profile');
   $('profile-edit').hidden = !editable;
@@ -572,7 +538,7 @@ async function renderMine() {
 async function renderEdit(id, newName = '', forMe = false) {
   const existing = id ? await loadProfile(id) : null;
   if (existing === undefined) return;
-  if (id && !existing) { location.hash = '#/'; return; }
+  if (id && !existing) { location.replace('#/'); return; }
   let mine = forMe;
   if (existing && !mine && roster) {
     let own;
@@ -584,7 +550,7 @@ async function renderEdit(id, newName = '', forMe = false) {
       return;
     }
     // Someone else's edit screen (a typed #/edit/<id>) is hidden like its edit button: the same convenience, not a lock.
-    if (own !== existing.id) { location.hash = own ? `#/p/${encodeURIComponent(own)}` : '#/'; return; }
+    if (own !== existing.id) { location.replace(own ? `#/p/${encodeURIComponent(own)}` : '#/'); return; }
     mine = true;
   }
   editing?.pending.forEach((p) => URL.revokeObjectURL(p.preview));
@@ -592,10 +558,7 @@ async function renderEdit(id, newName = '', forMe = false) {
     id: existing?.id ?? ((mine && store.ownProfileId(me)) || store.newProfileId()),
     isNew: !existing,
     name: existing?.name,
-    // A tag that already names another participant stays: a hand link can make someone else's profile "mine", and
-    // re-tagging it would take it away from its owner.
-    participant: existing?.participant && Object.hasOwn(roster?.people ?? {}, existing.participant)
-      ? existing.participant : (mine ? me : existing?.participant),
+    participant: mine ? me : existing?.participant,
     kept: [...(existing?.photos ?? [])],
     removed: [],
     pending: [],
@@ -700,8 +663,10 @@ async function drawWarning(id) {
   if (!currentDraw(draw)) return '';
   const before = profileResolver(profiles);
   const after = profileResolver(profiles.filter((p) => p.id !== id));
-  const pid = Object.keys(roster.people).find((p) => before(p) === id && !after(p));
-  return pid ? `${roster.people[pid]} is in the draw; their Secret Snowflake will see "They haven't made a profile yet." until they add a new one.` : '';
+  return Object.keys(roster.people).filter((p) => before(p) && before(p) !== after(p)).map((p) => (after(p)
+    ? `${roster.people[p]} is in the draw; their Secret Snowflake will see another of their profiles instead.`
+    : `${roster.people[p]} is in the draw; their Secret Snowflake will see "They haven't made a profile yet." until they add a new one.`))
+    .join('\n');
 }
 
 $('edit-delete').addEventListener('click', async () => {
@@ -784,43 +749,80 @@ function profileChoices(profiles) {
 function addOrgRow({ id, name, profileId }) {
   const input = el('input', { type: 'text', maxLength: 60, value: name, autocomplete: 'off' });
   const remove = el('button', { type: 'button', className: 'btn btn-danger btn-small', textContent: 'Remove' });
-  const auto = org.choices.find((c) => c.id === profileId);
-  // A profile that "Auto" gives to another person on the list is theirs, so it is not offered.
-  const offered = org.choices.filter((c) => [undefined, id].includes(org.sources?.owner(c.id)));
-  const pick = el('select', {},
-    el('option', { value: '', textContent: auto ? `Auto: ${auto.label}` : 'Auto: no profile yet' }),
-    ...offered.map((c) => el('option', { value: c.id, textContent: c.label })),
-    el('option', { value: 'none', textContent: 'None (show no profile)' }));
-  const row = { id, profileId, input, remove, pick, stale: org.sources?.stale(id) ? org.links[id] : null };
-  pick.value = row.stale ? '' : org.links[id] ?? '';
+  const pick = el('select', {});
   const hint = el('span', { className: 'hint' });
+  const row = { id, profileId, input, remove, pick, stale: null };
   row.showHint = () => {
-    hint.textContent = pick.value === 'none' ? 'No profile (None)' : (pick.value || profileId) ? 'Has a profile' : 'No profile yet';
+    // A profile picked for several rows goes to the first (as profileSources does); the others fall through to Auto.
+    const same = pick.value && pick.value !== 'none' ? org.rows.filter((r) => r.pick.value === pick.value) : [];
+    const gets = pick.value && same[0] === row;
+    hint.textContent = pick.value === 'none' ? 'No profile (None)' : (gets || row.profileId) ? 'Has a profile' : 'No profile yet';
     const old = !pick.value && org.choices.find((c) => c.id === row.stale);
     if (old) hint.textContent += `. The old link to "${old.label}" is ignored: that profile is someone else's.`;
+    if (same.length > 1) {
+      const label = org.choices.find((c) => c.id === pick.value)?.label;
+      const names = same.map((r) => r.input.value.trim());
+      hint.textContent += `. "${label}" is picked for ${names.join(' and ')}, so only ${names[0]} gets it. `
+        + 'Pick it for one person only.';
+    }
   };
-  row.showHint();
-  pick.addEventListener('change', row.showHint);
+  // Builds the dropdown from the stored docs (org.sources); called again after each save. A saved person's "Auto" is
+  // what profileSources gives them, so it is never a profile that a hand link gave to someone else.
+  row.render = () => {
+    const value = pick.value;
+    if (org.saved && Object.hasOwn(org.saved.people, id)) row.profileId = org.sources.autoOrName(id);
+    const auto = org.choices.find((c) => c.id === row.profileId);
+    // A profile under another person's own id or tag (profileSources owner()) is not offered; a list link or a name
+    // match is.
+    const offered = org.choices.filter((c) => [undefined, id].includes(org.sources?.owner(c.id)));
+    pick.replaceChildren(
+      el('option', { value: '', textContent: auto ? `Auto: ${auto.label}` : 'Auto: no profile yet' }),
+      ...offered.map((c) => el('option', { value: c.id, textContent: c.label })),
+      el('option', { value: 'none', textContent: 'None (show no profile)' }));
+    pick.value = value;
+  };
+  row.render();
+  row.stale = org.sources?.stale(id) ? org.links[id] : null;
+  pick.value = row.stale ? '' : org.links[id] ?? '';
+  pick.addEventListener('change', () => org.rows.forEach((r) => r.showHint()));
+  input.addEventListener('input', () => org.rows.forEach((r) => r.showHint()));
   const li = el('li', {}, input, remove, pick, hint);
   remove.addEventListener('click', () => {
     org.rows = org.rows.filter((r) => r !== row);
     li.remove();
     relabelRows();
+    org.rows.forEach((r) => r.showHint());
     renderDrawStatus();
   });
   org.rows.push(row);
   $('org-people').append(li);
+  org.rows.forEach((r) => r.showHint());
+}
+
+// After a save the stored docs changed, and guests may have saved profiles since the screen opened, so the profiles are
+// read again and every row's "Auto", its choices and its hint are worked out again.
+async function refreshRows(o) {
+  try {
+    o.profiles = await store.listProfiles();
+    o.choices = profileChoices(o.profiles);
+  } catch {
+    // The save itself landed; the rows keep the profiles read on load until the next visit.
+  }
+  // The rows render against the global org, so a screen left (or re-opened) during the read is not touched.
+  if (org !== o) return;
+  o.sources = o.saved && profileSources(o.profiles, o.saved, o.links);
+  o.rows.forEach((r) => { r.render(); r.showHint(); });
 }
 
 // Saved people first, each with their automatic profile (profileSources), then one row per remaining name, linked to
-// its newest profile. Other profiles of a name already on the list, and hand-linked ones, are left out (one profile
-// per person).
+// its newest profile. Other profiles of a name already on the list, hand-linked ones and ones under a listed person's
+// own id or tag are left out (one profile per person).
 function prefillRows(saved, profiles) {
   const auto = saved && org.sources.autoOrName;
   const rows = saved ? Object.entries(saved.people).map(([id, name]) => ({ id, name, profileId: auto(id) })) : [];
   const linked = new Set([...rows.map((r) => r.profileId), ...Object.values(org.links)].filter(Boolean));
   for (const p of profiles) {
-    if (rows.some((r) => sameName(r.name, p.name))) continue;
+    if (rows.some((r) => sameName(r.name, p.name)) || org.sources?.owner(p.id)) continue;
     const newest = profileNamed(profiles, p.name, linked);
     if (!newest) continue;
     rows.push({ id: crypto.randomUUID().replaceAll('-', ''), name: newest.name.trim(), profileId: newest.id });
@@ -874,7 +876,7 @@ async function renderOrganizer() {
   // that is someone else's also shows as "Auto", with a note, and counts as a change until a links save drops it.
   const stored = Object.entries(handLinks).filter(([, v]) => v === 'none' || profiles.some((p) => p.id === v));
   org = {
-    saved, draw, rows: [], links: Object.fromEntries(stored), choices: profileChoices(profiles),
+    saved, draw, rows: [], links: Object.fromEntries(stored), choices: profileChoices(profiles), profiles,
     sources: saved && profileSources(profiles, saved),
   };
   prefillRows(saved, profiles).forEach(addOrgRow);
@@ -928,6 +930,8 @@ async function runDraw(o, code, fallback, race) {
     : 'Draw done, but someone else changed the list or the draw in the meantime. Reload this page to see the latest.' };
 }
 
+const LINKS_LIST_RACE = 'The profile links were not saved: someone else (another tab or device) saved the list since '
+  + 'this page loaded it. Reload this page to see the latest, then try again.';
 const setOrgBusy = (busy) => ['org-save', 'org-draw', 'org-links-save'].forEach((id) => { $(id).disabled = busy; });
 
 // Hand links are saved on their own (meta/links), so they never touch the list or the draw.
@@ -939,29 +943,49 @@ linksSave.addEventListener('click', async () => {
   const o = org;
   if (!o) return;
   setDrawMessage('', '');
+  const picked = o.rows.filter((r) => r.pick.value && r.pick.value !== 'none');
+  const twice = picked.find((r, i) => picked.findIndex((q) => q.pick.value === r.pick.value) !== i);
+  if (twice) {
+    const first = picked.find((q) => q.pick.value === twice.pick.value);
+    const label = o.choices.find((c) => c.id === twice.pick.value)?.label;
+    setOrgMessage('', `"${label}" is picked for both ${first.input.value.trim()} and ${twice.input.value.trim()}. `
+      + 'A profile can belong to one person only.');
+    return;
+  }
   const code = organizerCode(setOrgMessage);
   if (!code) return;
   const links = rowsLinks();
   setOrgBusy(true);
   setOrgMessage('Saving profile links…', '');
-  let revAtStart;
   try {
-    revAtStart = await storedRev('links');
-    await store.writeLinks(code, links);
-  } catch (err) {
-    const msg = api.isFirestoreDenied(err) && (await store.linksRulesMissing()) ? text.linksRulesOld
-      : await organizerError(err, 'links', revAtStart, 'Saving failed. Check your connection and try again.');
-    if (org === o) setOrgMessage('', msg);
-    return;
+    let revAtStart;
+    try {
+      // The rows were worked out from the list as this screen loaded it; another tab may have saved a new one.
+      if (await storedRev('participants') !== (o.saved?.rev ?? 0)) {
+        if (org === o) setOrgMessage('', LINKS_LIST_RACE);
+        return;
+      }
+      revAtStart = await storedRev('links');
+      await store.writeLinks(code, links);
+    } catch (err) {
+      const msg = api.isFirestoreDenied(err) && (await store.linksRulesMissing()) ? text.linksRulesOld
+        : await organizerError(err, 'links', revAtStart, 'Saving failed. Check your connection and try again.');
+      if (org === o) setOrgMessage('', msg);
+      return;
+    }
+    handLinks = links;
+    const oldLinks = o.links;
+    o.links = links;
+    o.rows.forEach((r) => { r.stale = null; });
+    await refreshRows(o);
+    if (org !== o) return;
+    const before = o.saved && profileSources(o.profiles, o.saved, oldLinks);
+    const moved = before ? Object.keys(o.saved.people).filter((pid) => before.resolve(pid) !== o.sources.resolve(pid)) : [];
+    setOrgMessage(moved.length ? `Profile links saved. Nobody's match changed; the profile shown changed for `
+      + `${moved.map((pid) => o.saved.people[pid]).join(', ')}.` : 'Profile links saved. Nobody\'s match changed.', '');
+    renderDrawStatus();
   } finally {
     setOrgBusy(false);
-  }
-  handLinks = links;
-  o.links = links;
-  o.rows.forEach((r) => { r.stale = null; r.showHint(); });
-  if (org === o) {
-    setOrgMessage('Profile links saved. Nobody\'s match changed.', '');
-    renderDrawStatus();
   }
 });
 
@@ -1020,6 +1044,7 @@ $('org-form').addEventListener('submit', async (e) => {
         return;
       }
       roster = o.saved;
+      await refreshRows(o);
       if (org === o) {
         setOrgMessage(o.saved.rev === before + 1 ? 'Saved.'
           : 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.', '');
