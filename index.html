@@ -6,14 +6,14 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <title>Secret Snowflake</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f37521' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23898ac4' d='M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z'/></svg>">
   <link rel="stylesheet" href="css/styles.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
-    <h1 class="brand"><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f37521" d="M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z"/></svg>Secret Snowflake</h1>
+    <h1 class="brand"><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#898ac4" d="M12 0c.9 7.6 3.6 10.6 12 12-8.4 1.4-11.1 4.4-12 12-.9-7.6-3.6-10.6-12-12 8.4-1.4 11.1-4.4 12-12z"/></svg>Secret Snowflake</h1>
     <button type="button" id="leave" class="btn btn-ghost" hidden>Leave</button>
   </header>
 
@@ -46,7 +46,7 @@
         <dl class="facts">
           <dt>Favorite colors</dt>
           <dd id="profile-colors" class="swatches"></dd>
-          <dt>Allergies</dt>
+          <dt>Allergies &amp; dietary restrictions</dt>
           <dd id="profile-allergies"></dd>
           <dt class="notes-row">Anything else?</dt>
           <dd id="profile-notes" class="notes-row"></dd>
@@ -62,38 +62,39 @@
       <a id="edit-cancel" href="#/" class="btn btn-ghost back">Cancel</a>
       <form id="edit-form" class="panel" novalidate>
         <h2 id="edit-title">Add profile</h2>
+        <p id="edit-intro" class="muted intro">Help your Secret Snowflake pick a gift you'll love. The whole group can see it.</p>
 
         <label for="f-name">Name</label>
         <input id="f-name" name="name" type="text" maxlength="60" autocomplete="name" required>
-
-        <label for="f-allergies">Allergies <span class="hint">(or "none")</span></label>
-        <textarea id="f-allergies" name="allergies" rows="3" maxlength="500"></textarea>
-
-        <label for="f-notes">Anything else? <span class="hint">(wishlist hints, sizes, dislikes)</span></label>
-        <textarea id="f-notes" name="notes" rows="4" maxlength="500"></textarea>
 
         <fieldset class="colors">
           <legend>Two favorite colors</legend>
           <div class="color-row">
             <label for="f-color1-pick">Color 1 picker</label>
-            <input id="f-color1-pick" type="color" value="#8b162b">
+            <input id="f-color1-pick" type="color" value="#898ac4">
             <label for="f-color1-hex">Color 1 hex</label>
-            <input id="f-color1-hex" class="hex" type="text" value="#8b162b" maxlength="7" inputmode="text"
+            <input id="f-color1-hex" class="hex" type="text" value="#898ac4" maxlength="7" inputmode="text"
                    autocapitalize="off" spellcheck="false" aria-describedby="f-color1-err">
             <p id="f-color1-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
           </div>
           <div class="color-row">
             <label for="f-color2-pick">Color 2 picker</label>
-            <input id="f-color2-pick" type="color" value="#bad2e8">
+            <input id="f-color2-pick" type="color" value="#c0c9ee">
             <label for="f-color2-hex">Color 2 hex</label>
-            <input id="f-color2-hex" class="hex" type="text" value="#bad2e8" maxlength="7" inputmode="text"
+            <input id="f-color2-hex" class="hex" type="text" value="#c0c9ee" maxlength="7" inputmode="text"
                    autocapitalize="off" spellcheck="false" aria-describedby="f-color2-err">
             <p id="f-color2-err" class="msg msg-error" hidden>Use 6 hex digits, like #1a7f5a.</p>
           </div>
         </fieldset>
 
+        <label for="f-allergies">Allergies? Dietary restrictions?</label>
+        <textarea id="f-allergies" name="allergies" rows="3" maxlength="500"></textarea>
+
+        <label for="f-notes">Anything else? <span class="hint">(favorite shows, movies, favorite snacks, dislikes)</span></label>
+        <textarea id="f-notes" name="notes" rows="4" maxlength="500" placeholder="e.g. favorite shows, movies, favorite snacks, dislikes"></textarea>
+
         <fieldset>
-          <legend>Photos <span class="hint">(up to 12)</span></legend>
+          <legend>Photos <span class="hint">(up to 3)</span></legend>
           <ul id="edit-photos" class="thumbs"></ul>
           <input id="f-photos" class="visually-hidden" type="file" accept="image/*" multiple>
           <label for="f-photos" class="btn btn-secondary btn-block file-btn">Add photos</label>

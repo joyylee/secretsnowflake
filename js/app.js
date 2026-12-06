@@ -145,16 +145,17 @@ async function renderList() {
   cards.replaceChildren(...profiles.map((p) => {
     const avatar = p.photos?.length
       ? photoImg(p.photos[0], '', 'avatar')
-      : el('span', { className: 'avatar avatar-empty', style: `background:linear-gradient(135deg, ${p.color1}, ${p.color2})` });
+      : el('span', { className: 'avatar avatar-empty', style: `--c1:${p.color1};--c2:${p.color2}` });
     const colors = el('span', { className: 'dots' }, star(p.color1, 'dot'), star(p.color2, 'dot'));
     return el('li', {},
       el('a', { className: 'card', href: `#/p/${encodeURIComponent(p.id)}` },
-        avatar,
-        el('span', { className: 'card-body' },
-          el('span', { className: 'card-name', textContent: p.name }),
-          el('span', { className: 'card-sub', textContent: p.allergies ? `Allergies: ${p.allergies}` : 'No allergies listed' }),
-          p.notes ? el('span', { className: 'card-notes', textContent: p.notes }) : ''),
-        colors));
+        el('span', { className: 'card-name', textContent: p.name }),
+        colors,
+        el('span', { className: 'card-sub' },
+          el('span', { className: 'card-label', textContent: 'Allergies & dietary restrictions: ' }),
+          p.allergies || 'None listed'),
+        p.notes ? el('span', { className: 'card-notes', textContent: p.notes }) : '',
+        avatar));
   }));
   status.textContent = profiles.length ? '' : 'No profiles yet. Be the first to add yours!';
 }
@@ -272,9 +273,9 @@ async function renderEdit(id) {
   $('f-name').value = existing?.name ?? '';
   $('f-allergies').value = existing?.allergies ?? '';
   $('f-notes').value = existing?.notes ?? '';
-  color1.set(existing?.color1 ?? '#8b162b');
-  color2.set(existing?.color2 ?? '#bad2e8');
-  addPhotos.closest('fieldset').querySelector('legend .hint').textContent = `(up to ${api.MAX_PHOTOS})`;
+  color1.set(existing?.color1 ?? '#898ac4');
+  color2.set(existing?.color2 ?? '#c0c9ee');
+  $('edit-intro').hidden = Boolean(existing);
   setEditMessage('', '');
   renderThumbs();
 }
@@ -284,11 +285,14 @@ $('f-photos').addEventListener('change', async (e) => {
   e.target.value = '';
   const room = api.MAX_PHOTOS - photoCount();
   const accepted = files.slice(0, Math.max(0, room));
+  let extra = files.length - accepted.length;
   const skipped = [];
   for (const [i, file] of accepted.entries()) {
     setEditMessage(`Preparing photo ${i + 1} of ${accepted.length}…`, '');
     try {
       const { blob } = await resizeToJpeg(file);
+      // A second pick made while this one was resizing may have filled the slots in the meantime.
+      if (photoCount() >= api.MAX_PHOTOS) { extra += 1; continue; }
       editing.pending.push({ blob, preview: URL.createObjectURL(blob) });
     } catch (err) {
       console.error(err);
@@ -297,7 +301,6 @@ $('f-photos').addEventListener('change', async (e) => {
   }
   renderThumbs();
   const problems = [];
-  const extra = files.length - accepted.length;
   if (extra) problems.push(`Up to ${api.MAX_PHOTOS} photos per profile: ${extra} extra ${extra === 1 ? 'photo was' : 'photos were'} skipped.`);
   if (skipped.length) problems.push(`Could not read: ${skipped.join(', ')}. Try a JPEG or a screenshot of the photo instead.`);
   setEditMessage('', problems.join(' '));

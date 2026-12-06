@@ -18,7 +18,7 @@ page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const shot = async (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const step = (msg) => console.log(`ok - ${msg}`);
 const storedKeys = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('snowflake.keys')));
-const CRIMSON = 'rgb(139, 22, 43)';
+const INK = 'rgb(46, 47, 102)';
 const starsIn = (selector) => page.$$eval(`${selector} svg.star path`, (paths) => paths.map((p) => ({ fill: p.getAttribute('fill'), stroke: getComputedStyle(p).stroke })));
 const backendCalls = () => requests.filter((u) => /:(8080|9199)\/|gstatic\.com\/firebasejs/.test(u));
 
@@ -62,9 +62,17 @@ assert.notEqual(keys.group, keys.photos);
 step('right passcode opens the list and keeps the two derived keys in sessionStorage');
 
 await page.getByRole('link', { name: 'Add profile' }).click();
-assert.equal(await page.getByLabel('Color 1 hex').inputValue(), '#8b162b');
-assert.equal(await page.getByLabel('Color 2 hex').inputValue(), '#bad2e8');
-step('new profile form defaults to the palette colors crimson #8b162b and arctic #bad2e8');
+assert.equal(await page.getByLabel('Color 1 hex').inputValue(), '#898ac4');
+assert.equal(await page.getByLabel('Color 2 hex').inputValue(), '#c0c9ee');
+step('new profile form defaults to the palette colors #898ac4 and #c0c9ee');
+const formOrder = await page.$$eval('#edit-form > label, #edit-form > fieldset > legend',
+  (nodes) => nodes.map((n) => n.firstChild.textContent.trim()));
+assert.deepEqual(formOrder, ['Name', 'Two favorite colors', 'Allergies? Dietary restrictions?', 'Anything else?', 'Photos']);
+assert.equal(await page.locator('label[for="f-notes"] .hint').textContent(), '(favorite shows, movies, favorite snacks, dislikes)');
+assert.equal(await page.locator('label[for="f-notes"] .hint').isVisible(), true);
+assert.equal(await page.getByLabel('Anything else?').getAttribute('placeholder'), 'e.g. favorite shows, movies, favorite snacks, dislikes');
+assert.equal(await page.locator('#edit-intro').isVisible(), true);
+step('form order is name, colors, allergies, notes, photos; the notes hint is visible and in the placeholder; the intro shows');
 await page.getByLabel('Name').fill('Holly');
 await page.getByLabel('Allergies').fill('Tree nuts, wool');
 await page.getByLabel('Anything else?').fill('Size M.\nNo scented candles, please.');
@@ -112,8 +120,11 @@ assert.deepEqual(dims[1], { w: 800, h: 600, type: 'image/jpeg' });
 step('photos uploaded as JPEG; 3000x2000 resized to 1600x1067, 800x600 kept');
 assert.equal(await page.locator('#profile-notes').textContent(), 'Size M.\nNo scented candles, please.');
 assert.equal(await page.locator('#profile-notes').isVisible(), true);
-assert.deepEqual(await starsIn('#profile-colors'), [{ fill: '#1a7f5a', stroke: CRIMSON }, { fill: '#ffcc00', stroke: CRIMSON }]);
-step('profile shows the "Anything else?" note and both colors as crimson-outlined stars');
+assert.deepEqual(await starsIn('#profile-colors'), [{ fill: '#1a7f5a', stroke: INK }, { fill: '#ffcc00', stroke: INK }]);
+step('profile shows the "Anything else?" note and both colors as ink-outlined stars');
+assert.deepEqual(await page.$$eval('#view-profile dt', (dts) => dts.map((d) => d.textContent)),
+  ['Favorite colors', 'Allergies & dietary restrictions', 'Anything else?']);
+step('profile lists colors, then allergies & dietary restrictions, then the note, then photos');
 await shot('05-profile');
 
 await page.getByRole('button', { name: 'Enlarge photo 1 of Holly' }).click();
@@ -127,6 +138,7 @@ step('tap-to-enlarge lightbox opens, pages and closes');
 
 await page.getByRole('link', { name: 'Edit this profile' }).click();
 await page.getByRole('heading', { name: 'Edit Holly' }).waitFor();
+assert.equal(await page.locator('#edit-intro').isHidden(), true);
 await page.getByRole('button', { name: 'Remove photo 1' }).click();
 await page.getByLabel('Allergies').fill('Tree nuts');
 assert.equal(await page.getByLabel('Anything else?').inputValue(), 'Size M.\nNo scented candles, please.');
@@ -146,8 +158,12 @@ assert.equal(await page.locator('.card').count(), 1);
 step('list shows the profile card');
 assert.equal(await page.locator('.card-notes').textContent(), longNote);
 assert.ok(await page.locator('.card-notes').evaluate((n) => n.scrollHeight > n.clientHeight + 1), 'long note is clamped on the card');
-assert.deepEqual(await starsIn('.card .dots'), [{ fill: '#1a7f5a', stroke: CRIMSON }, { fill: '#ffcc00', stroke: CRIMSON }]);
+assert.deepEqual(await starsIn('.card .dots'), [{ fill: '#1a7f5a', stroke: INK }, { fill: '#ffcc00', stroke: INK }]);
 step('card shows the long note truncated and the two colors as outlined stars');
+assert.deepEqual(await page.locator('.card').first().evaluate((c) => [...c.children].map((n) => n.className)),
+  ['card-name', 'dots', 'card-sub', 'card-notes', 'avatar']);
+assert.equal(await page.locator('.card-sub').textContent(), 'Allergies & dietary restrictions: Tree nuts');
+step('card order is name, colors, allergies & dietary restrictions, note, photo');
 
 await page.locator('.card').first().click();
 await page.getByRole('link', { name: 'Edit this profile' }).click();
@@ -236,6 +252,20 @@ await page.getByRole('heading', { name: 'Noel' }).waitFor();
 await page.waitForFunction(() => document.querySelectorAll('#gallery img').length === 3);
 assert.equal((await savedPhotos(OVER)).length, 3);
 step('picking 3 photos into 1 free slot keeps 1, says "Up to 3 photos" and hides the add button');
+
+await page.getByRole('link', { name: 'Edit this profile' }).click();
+await page.getByRole('heading', { name: 'Edit Noel' }).waitFor();
+await page.waitForFunction(() => document.querySelectorAll('#edit-photos img').length === 3);
+await page.getByRole('button', { name: 'Remove photo 1' }).click();
+await page.getByRole('button', { name: 'Remove photo 1' }).click();
+await page.locator('#f-photos').setInputFiles([{ name: 'd.jpg', mimeType: 'image/jpeg', buffer: small }]);
+await page.locator('#f-photos').setInputFiles(['e', 'f'].map((n) => ({ name: `${n}.jpg`, mimeType: 'image/jpeg', buffer: small })));
+await page.waitForTimeout(1500);
+assert.equal(await page.locator('#edit-photos img').count(), 3);
+assert.equal(await addPhotosButton.isHidden(), true);
+await page.getByRole('link', { name: 'Cancel' }).click();
+await page.getByRole('heading', { name: 'Noel' }).waitFor();
+step('two quick picks into 2 free slots still stop at 3 photos');
 
 const fourthPhoto = await page.evaluate(async ([g, s, id]) => {
   const api = await import('./js/backend.js');
