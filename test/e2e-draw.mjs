@@ -1294,6 +1294,161 @@ await addName('Kim');
 assert.equal(await swapButton.isHidden(), true, 'no swap on an out-of-date draw');
 step('with the draw out of date, removing one person and adding one offers no swap');
 
+// Profiles nobody on the list has: an old duplicate (annOld), a removed person's tagged profile with photos (cyGone),
+// a removed person's own-id profile (pdee) and a stray one (testP). The listed people's profiles get no Delete, whatever
+// gives it to them: a tag (Ann, Bo), only a name match (Eli), only the list's link (Fay), or their own id with their hand
+// link on None (Gil, who still opens it as his). Jo has no profile yet.
+const BUCKET = 'gs://demo-secretsnowflake.appspot.com';
+const cyPhotos = [0, 1].map((i) => `photos/${keysFor(PASSCODE).photos}/cyGone/old${i}.jpg`);
+async function asAdminStorage(fn) {
+  const env = await startEnv({ ...keysFor(PASSCODE), organizer: organizerKey(DEV_ORGANIZER_CODE) });
+  let result;
+  try {
+    await env.withSecurityRulesDisabled(async (c) => { result = await fn(c.storage(BUCKET)); });
+  } finally {
+    await env.cleanup();
+  }
+  return result;
+}
+const photosStored = () => asAdminStorage((st) => Promise.all(cyPhotos.map((p) => st.ref(p).getMetadata().then(() => true,
+  (e) => (e.code === 'storage/object-not-found' ? false : Promise.reject(e))))));
+await asAdmin(async (group) => {
+  await seedProfile(group, 'annP', 'Ann', new Date('2026-03-01'), { participant: 'ann' });
+  await seedProfile(group, 'annOld', 'Ann', new Date('2026-01-01'));
+  await seedProfile(group, 'boP', 'Bo', new Date('2026-01-01'), { participant: 'bo' });
+  await seedProfile(group, 'cyGone', 'Cy', new Date('2026-01-01'), { participant: 'cy', photos: cyPhotos });
+  await seedProfile(group, 'pdee', 'Dee', new Date('2026-01-01'));
+  await seedProfile(group, 'testP', 'Test', new Date('2026-01-01'));
+  await seedProfile(group, 'eliP', 'Eli', new Date('2026-01-01'));
+  await seedProfile(group, 'fayX', 'Faith', new Date('2026-01-01'));
+  await seedProfile(group, 'pgil', 'Gil', new Date('2026-01-01'));
+  await group.collection('meta').doc('participants').set({
+    people: { ann: 'Ann', bo: 'Bo', eli: 'Eli', fay: 'Fay', gil: 'Gil', jo: 'Jo' }, profiles: { fay: 'fayX' }, rev: 1,
+    proof: 'seeded', updatedAt: new Date(),
+  });
+  await group.collection('meta').doc('draw').set({
+    assignments: { ann: 'bo', bo: 'eli', eli: 'fay', fay: 'gil', gil: 'jo', jo: 'ann' }, drawId: 'seededDraw52',
+    participantsRev: 1, rev: 1, proof: 'seeded', createdAt: new Date(),
+  });
+  await group.collection('meta').doc('links').set({ links: { gil: 'none' }, rev: 1, proof: 'seeded', updatedAt: new Date() });
+}, { clear: true });
+await asAdminStorage(async (st) => {
+  for (const p of cyPhotos) await st.ref(p).put(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { contentType: 'image/jpeg' });
+});
+assert.deepEqual(await photosStored(), [true, true]);
+const unowned = tabA.locator('#org-unowned');
+const unownedLabels = async (page = tabA) => (await page.locator('#org-unowned li span').allTextContents()).sort();
+const deleteOf = (label, page = tabA) => page.locator('#org-unowned').getByRole('button', { name: `Delete ${label}`, exact: true });
+const profileIds = () => tabA.evaluate(async (g) => (await (await import('./js/backend.js')).listProfiles(g)).map((p) => p.id).sort(), G);
+const annOldLabel = await tabA.evaluate(() => `Ann (updated ${new Date('2026-01-01').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })})`);
+const LISTED = ['Ann', 'Bo', 'Eli', 'Fay', 'Gil', 'Jo'];
+const NOT_ON_LIST = (names) => `Draw done for 6 people. Not on the list yet, from their profiles: ${names}. Remove them, or save to add them.`;
+await openOrganizer(tabA, 9);
+assert.deepEqual((await rowNames(tabA)).sort(), [...LISTED, 'Cy', 'Dee', 'Test'].sort());
+assert.equal(await unowned.locator('h3').textContent(), 'Profiles nobody on the list has');
+assert.deepEqual(await unownedLabels(), [annOldLabel, 'Cy', 'Dee', 'Test'].sort(), 'every profile nobody on the list has, '
+  + 'and none that a listed person has by tag, name match, list link or own id with None');
+assert.equal(await unowned.getByRole('button').count(), 4);
+assert.equal(await drawStatus(tabA), NOT_ON_LIST('Cy, Dee, Test'));
+assert.equal(await overflows(tabA), false);
+const metaBefore52 = await meta(tabA);
+step('organizer screen: "Profiles nobody on the list has" lists the old "Ann" duplicate, a removed person\'s tagged and own-id profiles and a stray one, each with Delete; none for a profile a listed person has by tag (Ann, Bo), only by name (Eli), only by the list link (Fay) or by own id with their link on None (Gil)');
+
+await tabA.getByLabel('Organizer code').fill('');
+const dialogs52 = tabA.dialogs.length;
+await deleteOf('Test').click();
+await orgError(tabA).getByText('Enter the organizer code.', { exact: true }).waitFor();
+assert.equal(tabA.dialogs.length, dialogs52, 'no question without the code');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+tabA.answer = false;
+await deleteOf('Test').click();
+for (let i = 0; tabA.dialogs.length === dialogs52 && i < 50; i += 1) await tabA.waitForTimeout(100);
+assert.deepEqual(tabA.dialogs.slice(dialogs52), ['Delete Test\'s profile and its photos? Nobody on the list has this '
+  + 'profile. This can\'t be undone.']);
+assert.ok((await profileIds()).includes('testP'), 'cancel deletes nothing');
+assert.deepEqual(await unownedLabels(), [annOldLabel, 'Cy', 'Dee', 'Test'].sort());
+step('Delete asks for the organizer code first, then asks in plain words; Cancel deletes nothing');
+
+tabA.answer = true;
+await deleteOf('Test').click();
+await orgStatus(tabA).getByText('Deleted Test\'s profile.', { exact: true }).waitFor();
+await idle(tabA);
+assert.equal((await profileIds()).includes('testP'), false);
+assert.deepEqual((await rowNames(tabA)).sort(), [...LISTED, 'Cy', 'Dee'].sort(), 'the row added for it goes with it');
+assert.equal(await drawStatus(tabA), NOT_ON_LIST('Cy, Dee'), 'no "unsaved changes"');
+await deleteOf('Cy').click();
+await orgStatus(tabA).getByText('Deleted Cy\'s profile.', { exact: true }).waitFor();
+await idle(tabA);
+assert.equal((await profileIds()).includes('cyGone'), false);
+assert.deepEqual(await photosStored(), [false, false], 'its photos are deleted too');
+await deleteOf(annOldLabel).click();
+await orgStatus(tabA).getByText('Deleted Ann\'s profile.', { exact: true }).waitFor();
+await idle(tabA);
+assert.deepEqual(await profileIds(), ['annP', 'boP', 'eliP', 'fayX', 'pdee', 'pgil']);
+assert.deepEqual(await unownedLabels(), ['Dee']);
+assert.deepEqual((await rowNames(tabA)).sort(), [...LISTED, 'Dee'].sort());
+assert.equal(await drawStatus(tabA), NOT_ON_LIST('Dee'));
+assert.deepEqual(await meta(tabA), metaBefore52, 'the list and the draw are untouched');
+await signIn(member, 'Ann');
+assert.equal(await reveal(member).textContent(), 'Your Secret Snowflake is Bo');
+assert.equal(await reveal(member).locator('a').getAttribute('href'), '#/p/boP');
+assert.deepEqual(await myProfileLink(member), ['Edit my profile', '#/edit/annP']);
+step('OK deletes the stray profile, the removed person\'s profile (doc and photos) and the old duplicate; their rows go, the screen shows no unsaved changes, the list and draw are unchanged, and Ann keeps her own profile and her match');
+
+// Tab B hand-links "Dee" to Bo after tab A loaded: tab A's Delete reads again and refuses.
+await openOrganizer(tabB, 7);
+await (await row(tabB, 'Bo')).locator('select').selectOption('pdee');
+await tabB.getByRole('button', { name: 'Save profile links' }).click();
+await orgStatus(tabB).getByText(/^Profile links saved\./).waitFor();
+await idle(tabB);
+// Bo now opens "Dee" as his, so his tagged "Bo" is the one nobody has (as for editing, js/app.js myProfile).
+assert.deepEqual(await unownedLabels(tabB), ['Bo'], 'tab B shows no Delete for the profile Bo has');
+tabB.answer = false;
+const dialogsB = tabB.dialogs.length;
+await deleteOf('Bo', tabB).click();
+for (let i = 0; tabB.dialogs.length === dialogsB && i < 50; i += 1) await tabB.waitForTimeout(100);
+assert.deepEqual(tabB.dialogs.slice(dialogsB), ['Bo is Bo\'s other profile. Bo is using \'Dee\'. Delete it and its '
+  + 'photos? This can\'t be undone.'], 'the question names whose other profile it is');
+assert.ok((await profileIds()).includes('boP'));
+await deleteOf('Dee').click();
+await orgError(tabA).getByText('Not deleted: Bo on the list has Dee\'s profile now (someone changed it since this page '
+  + 'loaded). Reload this page to see the latest.', { exact: true }).waitFor();
+await idle(tabA);
+assert.ok((await profileIds()).includes('pdee'), 'nothing was deleted');
+assert.equal(await unowned.isHidden(), true, 'the refused Delete is gone');
+assert.deepEqual(await meta(tabA), metaBefore52);
+step('two tabs: after tab B hand-links "Dee" to Bo, tab A\'s Delete (loaded before) reads again and refuses with "Not deleted: Bo on the list has Dee\'s profile now", deleting nothing');
+
+// The re-check reads the profiles and the list again too, not only the links: a stray profile renamed to a listed name
+// since tab A loaded (Joey -> Jo, as a guest's tab opened before the list could), and one that tab B's list save gives to
+// Hal, a person it adds.
+await asAdmin(async (group) => {
+  await seedProfile(group, 'joeyP', 'Joey', new Date('2026-01-01'));
+  await seedProfile(group, 'halP', 'Hal', new Date('2026-01-01'));
+});
+await openOrganizer(tabA, 8);
+assert.deepEqual(await unownedLabels(), ['Bo', 'Hal', 'Joey']);
+await asAdmin((group) => group.collection('profiles').doc('joeyP').update({ name: 'Jo', updatedAt: new Date('2026-05-01') }));
+await deleteOf('Joey').click();
+await orgError(tabA).getByText('Not deleted: Jo on the list has Joey\'s profile now (someone changed it since this page '
+  + 'loaded). Reload this page to see the latest.', { exact: true }).waitFor();
+await idle(tabA);
+assert.ok((await profileIds()).includes('joeyP'), 'the renamed profile is not deleted');
+await openOrganizer(tabB, 7);
+assert.deepEqual((await rowNames(tabB)).sort(), [...LISTED, 'Hal'].sort());
+tabB.answer = true;
+await tabB.locator('#org-save').click();
+await drawMsg(tabB).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabB);
+assert.equal((await meta(tabB)).participants.profiles[idOf((await meta(tabB)).participants, 'Hal')], 'halP');
+await deleteOf('Hal').click();
+await orgError(tabA).getByText('Not deleted: Hal on the list has Hal\'s profile now (someone changed it since this page '
+  + 'loaded). Reload this page to see the latest.', { exact: true }).waitFor();
+await idle(tabA);
+assert.ok((await profileIds()).includes('halP'), 'the profile tab B\'s list gave to Hal is not deleted');
+assert.deepEqual(await unownedLabels(), ['Bo']);
+step('the re-check reads the profiles and the list again: a stray "Joey" renamed to "Jo" since tab A loaded, and "Hal" after tab B saves a list that adds Hal, are both refused with "Not deleted: <person> on the list has ..." and kept');
+
 // Rules published before the participant tag refuse it; the site saves the profile without the tag, under the same id.
 await asAdmin(async (group) => {
   await group.collection('meta').doc('participants').set({

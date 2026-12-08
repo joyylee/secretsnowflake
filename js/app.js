@@ -315,6 +315,8 @@ const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 // The current list and hand links by default (js/profiles.js has the rules).
 const profileSources = (profiles, list = roster, links = handLinks) => sourcesOf(profiles, list, links, store.ownProfileId);
 const profileResolver = (profiles) => profileSources(profiles).resolve;
+// The profile a listed person opens as theirs: with "None" (no hand-linked profile shown) still their automatic one.
+const profileOf = (sources, pid) => sources.resolve(pid) ?? sources.auto(pid);
 
 function renderWho() {
   showView('view-who');
@@ -436,8 +438,7 @@ async function myProfile() {
   let profiles;
   [profiles, roster] = await loadAll();
   if (!roster || !Object.hasOwn(roster.people, me ?? '')) return undefined;
-  const sources = profileSources(profiles);
-  return sources.resolve(me) ?? sources.auto(me);
+  return profileOf(profileSources(profiles), me);
 }
 
 // With a list of names, only your own profile shows its edit button. A convenience, not a lock: the rules let anyone
@@ -852,6 +853,7 @@ async function refreshRows(o) {
   if (org !== o) return;
   o.sources = o.saved && profileSources(o.profiles, o.saved, o.links);
   o.rows.forEach((r) => { r.render(); r.showHint(); });
+  renderUnowned(o);
 }
 
 // Saved people first, each with their automatic profile (profileSources), then one row per remaining name, linked to
@@ -914,6 +916,7 @@ async function renderOrganizer() {
   $('org-people').replaceChildren();
   $('org-draw').hidden = true;
   linksSave.hidden = true;
+  unownedBox.hidden = true;
   setDrawMessage('', '');
   setOrgMessage('Loading…', '');
   let profiles;
@@ -946,6 +949,7 @@ async function renderOrganizer() {
   }
   setOrgMessage(hint, '');
   renderDrawStatus();
+  renderUnowned(org);
 }
 
 function organizerCode(setMsg) {
@@ -1051,6 +1055,102 @@ linksSave.addEventListener('click', async () => {
     setOrgBusy(false);
   }
 });
+
+// Once a list is saved, nobody can open a profile for editing that no listed person has (editableHere), so the organizer
+// can delete such profiles here: old duplicates, removed people's profiles, stray test ones. The rules check only the
+// passcode for a profile delete, so the organizer code is asked for but not checked (README "Organizer").
+const unownedBox = el('div', { id: 'org-unowned', hidden: true });
+$('org-people').closest('fieldset').after(unownedBox);
+const unownedOf = (profiles, saved, sources) => {
+  const held = new Set(Object.keys(saved.people).map((pid) => profileOf(sources, pid)));
+  return profiles.filter((p) => !held.has(p.id));
+};
+
+function renderUnowned(o) {
+  if (org !== o) return;
+  const profiles = o.saved ? unownedOf(o.profiles, o.saved, o.sources).filter((p) => !o.heldNow?.has(p.id)) : [];
+  unownedBox.hidden = !profiles.length;
+  unownedBox.replaceChildren(
+    el('h3', { textContent: 'Profiles nobody on the list has' }),
+    el('p', { className: 'hint', textContent: 'Nobody can edit these from the site. Delete removes a profile and its photos.' }),
+    el('ul', { className: 'org-people' }, ...profiles.map((p) => {
+      const label = o.choices.find((c) => c.id === p.id)?.label ?? p.name.trim();
+      const del = el('button', { type: 'button', className: 'btn btn-text btn-small', textContent: 'Delete' });
+      del.ariaLabel = `Delete ${label}`;
+      del.addEventListener('click', () => deleteUnowned(o, p, del));
+      return el('li', {}, el('span', { textContent: label }), del);
+    })),
+  );
+}
+
+// A row added for this profile (named under the draw status as not on the list yet) goes with it, as if never shown.
+function dropPrefilledRow(o, id) {
+  const shown = new Map(JSON.parse(o.shownNames));
+  for (const r of o.rows.filter((q) => q.profileId === id && !Object.hasOwn(o.saved.people, q.id))) {
+    if (shown.get(r.id) !== r.input.value.trim()) {
+      r.profileId = undefined;
+      continue;
+    }
+    shown.delete(r.id);
+    o.shownNames = entriesKey(Object.fromEntries(shown));
+    r.remove.click();
+  }
+}
+
+// A listed person's own or tagged profile shows here when a hand link gives them another one: the question says whose.
+function deleteQuestion(o, p) {
+  const name = p.name.trim();
+  const owner = o.sources.owner(p.id);
+  const using = owner && o.profiles.find((q) => q.id === profileOf(o.sources, owner))?.name.trim();
+  return using ? `${name} is ${o.saved.people[owner]}'s other profile. ${o.saved.people[owner]} is using '${using}'. `
+    + 'Delete it and its photos? This can\'t be undone.'
+    : `Delete ${name}'s profile and its photos? Nobody on the list has this profile. This can't be undone.`;
+}
+
+// Read again just before deleting: since this screen loaded, someone may have saved the list or the links, or a guest
+// may have tagged the profile, giving it to a listed person. The gap between this read and the delete is not closed
+// (no transaction spans a profile and the meta docs).
+async function deleteUnowned(o, p, button) {
+  if (org !== o) return;
+  setDrawMessage('', '');
+  const code = organizerCode(setOrgMessage);
+  if (!code) return;
+  const name = p.name.trim();
+  if (!window.confirm(deleteQuestion(o, p))) return;
+  button.disabled = true;
+  setOrgBusy(true);
+  setOrgMessage('Deleting…', '');
+  try {
+    try {
+      const [profiles, saved] = await loadAll();
+      const sources = saved && profileSources(profiles, saved, handLinks);
+      const holder = saved && Object.keys(saved.people).find((pid) => profileOf(sources, pid) === p.id);
+      if (holder) {
+        (o.heldNow ??= new Set()).add(p.id);
+        await refreshRows(o);
+        if (org === o) {
+          setOrgMessage('', `Not deleted: ${saved.people[holder]} on the list has ${name}'s profile now (someone changed `
+            + 'it since this page loaded). Reload this page to see the latest.');
+        }
+        return;
+      }
+      await store.deleteProfile(p.id);
+    } catch (err) {
+      const msg = await deniedWriteMessage(err, text.deleteRefused, 'Deleting failed. Check your connection and try again.');
+      if (msg && org === o) setOrgMessage('', msg);
+      return;
+    }
+    o.profiles = o.profiles.filter((q) => q.id !== p.id);
+    if (org !== o) return;
+    dropPrefilledRow(o, p.id);
+    await refreshRows(o);
+    if (org === o) setOrgMessage(`Deleted ${name}'s profile.`, '');
+  } finally {
+    button.disabled = false;
+    setOrgBusy(false);
+    if (org === o) renderDrawStatus();
+  }
+}
 
 function addPerson() {
   if (!org) return;

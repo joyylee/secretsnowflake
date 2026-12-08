@@ -489,6 +489,39 @@ assert.deepEqual(draw.assignments, Object.fromEntries(Object.entries(beforeSwap.
 assert.equal(await owner.locator('#org-draw-status').textContent(), 'Draw done for 4 people.');
 step('in a room, "Save and swap in Eve for Di" saves the list and writes the draw with Eve in Di\'s place (room expireAt), every other match unchanged');
 
+// "Snow Elf" (p4) and a stray p5 with a photo are nobody's on the list: the room organizer can delete them, the listed
+// people's profiles not, including Eve's untagged "Eve" (p6), hers only by a name match. p5 and p6 are seeded without
+// moving the counter, and p6 is removed again after this step, so the later steps see the same room.
+const strayPhoto = slots('p5', 0)[0];
+await asAdmin(async (db, st) => {
+  await st.ref(strayPhoto).put(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { contentType: 'image/jpeg' });
+  await db.collection('rooms').doc(room.group).collection('profiles').doc('p5').set({
+    name: 'Stray', allergies: '', color1: '#c56b3d', color2: '#ceab79', photos: [strayPhoto], updatedAt: new Date(), expireAt: roomDoc.expireAt,
+  });
+  await db.collection('rooms').doc(room.group).collection('profiles').doc('p6').set({
+    name: 'Eve', allergies: '', color1: '#c56b3d', color2: '#ceab79', photos: [], updatedAt: new Date(), expireAt: roomDoc.expireAt,
+  });
+});
+await owner.evaluate(() => { location.hash = '#/'; });
+await owner.evaluate(() => { location.hash = '#/organizer'; });
+await owner.waitForFunction(() => document.querySelectorAll('#org-people input').length === 6);
+assert.deepEqual((await owner.locator('#org-unowned li span').allTextContents()).sort(), ['Snow Elf', 'Stray']);
+await owner.getByLabel('Organizer code').fill(ROOM_ORG);
+const metaBeforeStray = await roomMeta(room);
+await owner.locator('#org-unowned').getByRole('button', { name: 'Delete Stray', exact: true }).click();
+await owner.locator('#org-status').getByText('Deleted Stray\'s profile.', { exact: true }).waitFor();
+assert.equal(dialogs.at(-1), 'Delete Stray\'s profile and its photos? Nobody on the list has this profile. This can\'t be undone.');
+assert.equal(await roomProfile('p5'), null);
+assert.equal(await asAdmin((_, st) => st.ref(strayPhoto).getMetadata().then(() => 'kept', (e) => e.code)), 'storage/object-not-found');
+assert.deepEqual(await owner.locator('#org-unowned li span').allTextContents(), ['Snow Elf']);
+assert.equal(await owner.locator('#org-people input').count(), 5, 'its row goes with it');
+assert.equal(await owner.locator('#org-draw-status').textContent(), 'Draw done for 4 people. Not on the list yet, from '
+  + 'their profiles: Snow Elf. Remove them, or save to add them.');
+assert.deepEqual(await roomMeta(room), metaBeforeStray, 'the list and the draw are untouched');
+assert.ok(await roomProfile('p6'), 'Eve\'s name-matched profile is kept');
+await asAdmin((db) => db.collection('rooms').doc(room.group).collection('profiles').doc('p6').delete());
+step('in a room, the organizer screen offers Delete only for "Snow Elf" and a stray profile, which nobody on the list has (not for Eve\'s name-matched "Eve"); Delete removes the stray one with its photo and its row, and the list and draw are unchanged');
+
 // --- Delete --------------------------------------------------------------------------------------------------
 await bo.getByRole('link', { name: 'Edit my profile' }).click();
 await bo.getByRole('heading', { name: 'Edit Bo' }).waitFor();
