@@ -7,6 +7,7 @@ import {
   passcodeProblem, organizerCodeProblem, attendeeNames, ORGANIZER_WORDS,
 } from './rooms.js';
 import { suggestWords } from './words.js';
+import { swapAssignments } from './draw.js';
 import { PROFILE_ID, sameName, newestFirst, profileNamed, profileSources as sourcesOf } from './profiles.js';
 
 const $ = (id) => document.getElementById(id);
@@ -51,6 +52,22 @@ const REDRAW_WARNING = 'Re-draw? This replaces everyone\'s match, including matc
 const LIST_CHANGE_WARNING = 'Changing the list re-draws everyone\'s match. Continue?';
 const DRAW_DONE = 'Draw done. Everyone can now see who they give to.';
 const DRAW_NOT_RUN = 'The list is saved, but the draw did not run, so nobody sees a match yet.';
+const SWAP_NOT_RUN = 'The list is saved, but the swap did not finish, so nobody sees a match yet.';
+// After a reload only the new person's name is known: the draw stores ids, and the list no longer has the old one.
+const swapQuestion = ({ oldName, newName }) => (oldName
+  ? `${newName} takes ${oldName}'s place. Whoever had ${oldName} now has ${newName}, and ${newName} gets the person `
+    + `${oldName} had. Nobody else's match changes.`
+  : `${newName} takes the place of the person removed from the list. Whoever had them now has ${newName}, and `
+    + `${newName} gets the person they had. Nobody else's match changes.`);
+const swapDone = ({ oldName, newName }) => `${newName} took ${oldName ? `${oldName}'s` : 'the removed person\'s'} `
+  + 'place. Nobody else\'s match changed.';
+const STALE_SWAP = {
+  'swap/draw-changed': 'Not swapped: someone else changed the draw. Reload to see the current matches.',
+  'swap/list-changed': 'Not swapped: someone else (another tab or device) changed the list. Reload to see the current '
+    + 'list and matches.',
+};
+const NEEDS_RELOAD = 'Someone else (another tab or device) changed the list or the draw. Reload this page to see the '
+  + 'latest.';
 const ROOM_LIST_MISSING = 'The room was started, but the list of names was not saved and the draw did not run. '
   + 'Tap "Run the draw" to try again.';
 const ROOM_DRAW_MISSING = 'The room was started and the names were saved, but the draw did not run, so nobody sees a '
@@ -152,8 +169,8 @@ const groupStore = (k) => ({
   readDraw: () => unlessDenied(api.readDraw(k.group)),
   readLinks: () => unlessDenied(api.readLinks(k.group)),
   linksRulesMissing: () => linksDenied(api.readLinks(k.group)),
-  writeParticipants: (code, list) => api.writeParticipants(k.group, code, list),
-  writeDraw: (code) => api.writeDraw(k.group, code),
+  writeParticipants: (code, list, swapBase) => api.writeParticipants(k.group, code, list, swapBase),
+  writeDraw: (code, swap) => api.writeDraw(k.group, code, swap),
   writeLinks: (code, links) => api.writeLinks(k.group, code, links),
   deleteProfile: (id) => api.deleteProfile(k.group, id),
   newProfileId: () => api.newProfileId(k.group),
@@ -173,8 +190,8 @@ const roomStore = (room) => ({
   readDraw: () => unlessDenied(api.readRoomDraw(room)),
   readLinks: () => unlessDenied(api.readRoomLinks(room)),
   linksRulesMissing: () => linksDenied(api.readRoomLinks(room)),
-  writeParticipants: (code, list) => api.writeRoomParticipants(room, code, list),
-  writeDraw: (code) => api.writeRoomDraw(room, code),
+  writeParticipants: (code, list, swapBase) => api.writeRoomParticipants(room, code, list, swapBase),
+  writeDraw: (code, swap) => api.writeRoomDraw(room, code, swap),
   writeLinks: (code, links) => api.writeRoomLinks(room, code, links),
   deleteProfile: (id) => api.deleteRoomProfile(room, id),
   // Room profile ids come from the room's counter, so a new profile gets its id from createProfile.
@@ -715,6 +732,29 @@ const drawIsCurrent = () => Boolean(org.saved) && org.draw?.participantsRev === 
 // Hand links: participant id -> profile id or 'none', for the rows not on "Auto".
 const rowsLinks = () => Object.fromEntries(org.rows.filter((r) => r.pick.value).map((r) => [r.id, r.pick.value]));
 const handLinksChanged = () => entriesKey(rowsLinks()) !== entriesKey(org.links);
+// One person out and one in, with every other name as saved: the current draw can keep everyone else's match.
+// Anything else (a rename, two in, a pure addition) goes through "Save list and re-draw".
+function pendingSwap() {
+  if (org.needsReload || !drawIsCurrent()) return null;
+  const { people } = org.saved;
+  const added = org.rows.filter((r) => !Object.hasOwn(people, r.id));
+  const removed = Object.keys(people).filter((pid) => !org.rows.some((r) => r.id === pid));
+  const renamed = org.rows.some((r) => Object.hasOwn(people, r.id) && r.input.value.trim() !== people[r.id]);
+  const newName = added[0]?.input.value.trim();
+  if (added.length !== 1 || removed.length !== 1 || renamed || !newName) return null;
+  return { oldId: removed[0], newId: added[0].id, oldName: people[removed[0]], newName };
+}
+// A saved list that differs from the stored (out of date) draw by one person out and one in, as after a swap whose draw
+// write failed: the swap can still be written from the stored draw, after a reload too.
+function finishableSwap() {
+  if (org.needsReload || !org.saved || !org.draw || drawIsCurrent() || namesChanged()) return null;
+  const { people } = org.saved;
+  const drawn = Object.keys(org.draw.assignments);
+  const out = drawn.filter((pid) => !Object.hasOwn(people, pid));
+  const added = Object.keys(people).filter((pid) => !drawn.includes(pid));
+  if (out.length !== 1 || added.length !== 1) return null;
+  return { oldId: out[0], newId: added[0], newName: people[added[0]] };
+}
 
 function checkedList() {
   for (const [i, { input }] of org.rows.entries()) {
@@ -837,19 +877,34 @@ function renderDrawStatus() {
   let text;
   if (!saved) text = 'No list saved yet. "Save list and draw" saves the names and runs the draw.';
   else if (current) text = `Draw done for ${Object.keys(saved.people).length} people.`;
-  else if (draw) text = 'The list changed after the last draw, so nobody sees a match. Tap "Run the draw".';
+  else if (finishableSwap()) {
+    text = 'The list changed after the last draw, so nobody sees a match. "Finish the swap" keeps everyone else\'s '
+      + 'match; "Run the draw" draws everyone again.';
+  } else if (draw) text = 'The list changed after the last draw, so nobody sees a match. Tap "Run the draw".';
   else text = 'The draw has not run, so nobody sees a match yet. Tap "Run the draw".';
   if (saved && namesChanged() && entriesKey(rowsList().people) !== org.shownNames) {
-    text += current ? ' You have unsaved changes: saving them re-draws everyone\'s match.'
-      : ' You have unsaved changes to the list.';
+    if (pendingSwap()) {
+      text += ' You have unsaved changes: "Save and swap" keeps everyone else\'s match, "Save list and re-draw" '
+        + 're-draws everyone\'s.';
+    } else {
+      text += current ? ' You have unsaved changes: saving them re-draws everyone\'s match.'
+        : ' You have unsaved changes to the list.';
+    }
   } else if (saved && namesChanged()) {
     const added = org.rows.filter((r) => !Object.hasOwn(saved.people, r.id)).map((r) => r.input.value.trim());
     text += ` Not on the list yet, from their profiles: ${added.join(', ')}. Remove them, or save to add them.`;
   }
-  $('org-draw-status').textContent = text;
+  $('org-draw-status').textContent = org.needsReload ? NEEDS_RELOAD : text;
   $('org-save').textContent = current ? 'Save list and re-draw' : 'Save list and draw';
   $('org-draw').hidden = !saved;
   $('org-draw').textContent = current ? 'Re-draw' : 'Run the draw';
+  const finish = finishableSwap();
+  const swap = finish ?? pendingSwap();
+  swapSave.hidden = !swap;
+  if (swap) {
+    swapSave.textContent = finish ? `Finish the swap: ${swap.newName} in the removed person's place`
+      : `Save and swap in ${swap.newName} for ${swap.oldName}`;
+  }
   linksSave.hidden = !handLinksChanged();
 }
 
@@ -916,15 +971,23 @@ async function organizerError(err, kind, revAtStart, fallback, race = ORGANIZER_
   return revNow !== revAtStart ? race : text.wrongOrganizer;
 }
 
-// Draws on the saved list; returns { status } or { error }.
-async function runDraw(o, code, fallback, race) {
+// A refused swap means this screen's list or draw is out of date: it says so and offers no swap until a reload.
+function staleSwapError(o, err) {
+  if (!(err instanceof api.StaleSwapError)) return null;
+  o.needsReload = true;
+  return STALE_SWAP[err.code];
+}
+
+// Draws on the saved list, or writes a swap ({ assignments, participantsRev, drawRev });
+// returns { status } or { error }.
+async function runDraw(o, code, fallback, race, swap) {
   const before = o.draw?.rev ?? 0;
   let revAtStart;
   try {
     revAtStart = await storedRev('draw');
-    o.draw = await store.writeDraw(code);
+    o.draw = await store.writeDraw(code, swap);
   } catch (err) {
-    return { error: await organizerError(err, 'draw', revAtStart, fallback, race) };
+    return { error: staleSwapError(o, err) ?? await organizerError(err, 'draw', revAtStart, fallback, race) };
   }
   return { status: o.draw.rev === before + 1 && o.draw.participantsRev === o.saved.rev ? DRAW_DONE
     : 'Draw done, but someone else changed the list or the draw in the meantime. Reload this page to see the latest.' };
@@ -932,7 +995,7 @@ async function runDraw(o, code, fallback, race) {
 
 const LINKS_LIST_RACE = 'The profile links were not saved: someone else (another tab or device) saved the list since '
   + 'this page loaded it. Reload this page to see the latest, then try again.';
-const setOrgBusy = (busy) => ['org-save', 'org-draw', 'org-links-save'].forEach((id) => { $(id).disabled = busy; });
+const setOrgBusy = (busy) => ['org-save', 'org-swap', 'org-draw', 'org-links-save'].forEach((id) => { $(id).disabled = busy; });
 
 // Hand links are saved on their own (meta/links), so they never touch the list or the draw.
 const linksSave = el('button', {
@@ -1009,6 +1072,29 @@ $('org-add').addEventListener('keydown', (e) => {
 });
 $('org-people').addEventListener('input', () => renderDrawStatus());
 
+// Writes the list (refused unless it is still at swapBase, for a swap); false (with the message shown) when not saved.
+async function saveList(o, code, list, swapBase) {
+  setOrgMessage('Saving…', '');
+  const before = o.saved?.rev ?? 0;
+  let revAtStart;
+  try {
+    revAtStart = await storedRev('participants');
+    o.saved = await store.writeParticipants(code, list, swapBase);
+  } catch (err) {
+    const msg = staleSwapError(o, err)
+      ?? await organizerError(err, 'participants', revAtStart, 'Saving failed. Check your connection and try again.');
+    if (org === o) setOrgMessage('', msg);
+    return false;
+  }
+  roster = o.saved;
+  await refreshRows(o);
+  if (org === o) {
+    setOrgMessage(o.saved.rev === before + 1 ? 'Saved.'
+      : 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.', '');
+  }
+  return true;
+}
+
 // Saving the list runs the draw right after it, as a second write (the draw rules read the list as stored before the
 // request, backend.js signedWrite). A tab whose list is out of date still saves (the write re-reads the rev),
 // replacing the newer list; a rev that jumped by more than one shows that happened. Messages are dropped once the
@@ -1023,32 +1109,16 @@ $('org-form').addEventListener('submit', async (e) => {
   const code = organizerCode(setOrgMessage);
   if (!code) return;
   const current = drawIsCurrent();
-  const saveList = namesChanged() || linksChanged();
+  const listChanged = namesChanged() || linksChanged();
   if (current && !namesChanged()) {
     setOrgMessage('The names have not changed, so nothing was saved. To draw again, tap "Re-draw".', '');
     return;
   }
-  if (current && !window.confirm(LIST_CHANGE_WARNING)) return;
+  if (o.draw && !window.confirm(LIST_CHANGE_WARNING)) return;
   setOrgBusy(true);
   try {
-    if (saveList) {
-      setOrgMessage('Saving…', '');
-      const before = o.saved?.rev ?? 0;
-      let revAtStart;
-      try {
-        revAtStart = await storedRev('participants');
-        o.saved = await store.writeParticipants(code, list);
-      } catch (err) {
-        const msg = await organizerError(err, 'participants', revAtStart, 'Saving failed. Check your connection and try again.');
-        if (org === o) setOrgMessage('', msg);
-        return;
-      }
-      roster = o.saved;
-      await refreshRows(o);
-      if (org === o) {
-        setOrgMessage(o.saved.rev === before + 1 ? 'Saved.'
-          : 'Saved. Someone else saved the list in the meantime (another tab or device); this save replaced theirs.', '');
-      }
+    if (listChanged) {
+      if (!(await saveList(o, code, list))) return;
     } else setOrgMessage('', '');
     if (org === o) setDrawMessage('Drawing…', '');
     const { status, error: drawError } = await runDraw(o, code, 'Check your connection, then tap "Run the draw".',
@@ -1068,7 +1138,7 @@ $('org-draw').addEventListener('click', async () => {
   if (namesChanged()) { setDrawMessage('', 'Save the participant list first.'); return; }
   const code = organizerCode(setDrawMessage);
   if (!code) return;
-  if (drawIsCurrent() && !window.confirm(REDRAW_WARNING)) return;
+  if (o.draw && !window.confirm(REDRAW_WARNING)) return;
   setOrgBusy(true);
   setDrawMessage('Drawing…', '');
   try {
@@ -1076,6 +1146,42 @@ $('org-draw').addEventListener('click', async () => {
       'The draw did not run: someone else (another tab or device) changed the list or ran the draw at the same moment. '
       + 'Reload this page to see the latest, then try again.');
     if (org === o) setDrawMessage(status, error);
+  } finally {
+    setOrgBusy(false);
+    if (org === o) renderDrawStatus();
+  }
+});
+
+// One person in for one out: the list is saved, then the draw is written again with the new person in the old one's
+// place (the same two writes as a save and draw). Both writes are tied to the list and draw revs this screen loaded,
+// so a tab that is out of date can never bring back an older draw (backend.js StaleSwapError). "Finish the swap" is
+// the second write alone, for a list already saved. The old person's list link goes with their row; a hand link of
+// theirs stays in meta/links but counts for nobody, as for anyone removed from the list (js/profiles.js).
+const swapSave = el('button', { type: 'button', id: 'org-swap', className: 'btn btn-secondary btn-block', hidden: true });
+$('org-save').after(swapSave);
+swapSave.addEventListener('click', async () => {
+  const o = org;
+  if (!o) return;
+  setDrawMessage('', '');
+  const finish = finishableSwap();
+  const swap = finish ?? pendingSwap();
+  if (!swap) return;
+  const checked = finish ? {} : checkedList();
+  if (checked.error) { setOrgMessage('', checked.error); checked.input?.focus(); return; }
+  const code = organizerCode(setOrgMessage);
+  if (!code) return;
+  if (!window.confirm(swapQuestion(swap))) return;
+  const base = { participantsRev: o.saved.rev, drawRev: o.draw.rev };
+  const assignments = swapAssignments(o.draw.assignments, swap.oldId, swap.newId);
+  setOrgBusy(true);
+  try {
+    if (!finish && !(await saveList(o, code, checked.list, base))) return;
+    if (org === o) setDrawMessage('Swapping…', '');
+    const { status, error } = await runDraw(o, code, 'Check your connection, then tap "Finish the swap".',
+      'Someone else (another tab or device) changed the list or ran the draw at the same moment. Reload this page to '
+      + 'see the latest.', { assignments, participantsRev: o.saved.rev, drawRev: base.drawRev });
+    const failed = error && (o.needsReload ? error : `${SWAP_NOT_RUN} ${error}`);
+    if (org === o) setDrawMessage(status === DRAW_DONE ? swapDone(swap) : status, failed);
   } finally {
     setOrgBusy(false);
     if (org === o) renderDrawStatus();

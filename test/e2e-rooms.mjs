@@ -6,7 +6,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { failableWrites } from './e2e-helpers.mjs';
+import { countedRandomDraws, failableWrites } from './e2e-helpers.mjs';
 import { startEnv, startRoomsEnv, keysFor, roomKeysFor } from './rules-env.mjs';
 import { WORDS } from '../js/words.js';
 
@@ -85,6 +85,7 @@ const galleryDims = (page) => page.$$eval('#gallery img', (imgs) => Promise.all(
 // --- Create --------------------------------------------------------------------------------------------------
 const ownerContext = await browser.newContext({ ...mobile, permissions: ['clipboard-read', 'clipboard-write'] });
 await failableWrites(ownerContext, ['writeRoomParticipants', 'writeRoomDraw']);
+await countedRandomDraws(ownerContext);
 const owner = await openPage(ownerContext, `${BASE}?emulator`);
 await owner.getByRole('link', { name: 'Start a new room' }).click();
 await owner.getByRole('heading', { name: 'Start a new room' }).waitFor();
@@ -463,6 +464,30 @@ await owner.getByRole('button', { name: 'Save profile links' }).click();
 await owner.locator('#org-status').getByText('Profile links saved. Nobody\'s match changed; the profile shown changed for Cy.', { exact: true }).waitFor();
 assert.deepEqual((await roomLinks()).links, {});
 step('a stored hand link from Di to Bo\'s profile is ignored (Di gets "Add my profile", her giver sees no profile) and shows as Auto with a note; with Cy back to Auto, saving drops it and saves empty links');
+
+// "Save and swap" in a room: the same code path as the group, against the room rules.
+const beforeSwap = await roomMeta(room);
+const diRow = await owner.$$eval('#org-people input', (inputs) => inputs.findIndex((x) => x.value === 'Di'));
+await owner.locator('#org-people li').nth(diRow).getByRole('button', { name: /^Remove person/ }).click();
+await owner.getByLabel('Add a person').fill('Eve');
+await owner.getByRole('button', { name: 'Add', exact: true }).click();
+const randomDraws = () => owner.evaluate(() => globalThis.randomDraws ?? 0);
+const drawsBeforeSwap = await randomDraws();
+assert.ok(drawsBeforeSwap > 0, 'the counter saw the earlier room draws');
+await owner.getByRole('button', { name: 'Save and swap in Eve for Di' }).click();
+await owner.locator('#draw-status').getByText('Eve took Di\'s place. Nobody else\'s match changed.', { exact: true }).waitFor();
+assert.equal(await randomDraws(), drawsBeforeSwap, 'the swap never draws at random');
+assert.equal(dialogs.at(-1), 'Eve takes Di\'s place. Whoever had Di now has Eve, and Eve gets the person Di had. Nobody '
+  + 'else\'s match changes.');
+({ participants, draw } = await roomMeta(room));
+const oldDi = Object.keys(beforeSwap.participants.people).find((id) => beforeSwap.participants.people[id] === 'Di');
+const eve = Object.keys(participants.people).find((id) => participants.people[id] === 'Eve');
+assert.equal(draw.participantsRev, participants.rev);
+assert.equal(draw.expireAt.toMillis(), expireMs);
+assert.deepEqual(draw.assignments, Object.fromEntries(Object.entries(beforeSwap.draw.assignments)
+  .map(([g, r]) => [g === oldDi ? eve : g, r === oldDi ? eve : r])));
+assert.equal(await owner.locator('#org-draw-status').textContent(), 'Draw done for 4 people.');
+step('in a room, "Save and swap in Eve for Di" saves the list and writes the draw with Eve in Di\'s place (room expireAt), every other match unchanged');
 
 // --- Delete --------------------------------------------------------------------------------------------------
 await bo.getByRole('link', { name: 'Edit my profile' }).click();

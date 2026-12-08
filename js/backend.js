@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { firebaseConfig, firestoreDatabaseId } from './firebase-config.js';
 import { appCheck } from './app-check-config.js';
-import { drawAssignments, newDrawId, organizerKey, organizerProof } from './draw.js';
+import { drawAssignments, isDerangementOf, newDrawId, organizerKey, organizerProof } from './draw.js';
 import { sha256Hex } from './passcode.js';
 import { ROOMS_PER_DAY, roomExpireAtMs, roomOrganizerKey } from './rooms.js';
 
@@ -153,7 +153,7 @@ async function signedWrite(metaDoc, org, build) {
   return runTransaction(metaDoc.firestore, async (tx) => {
     const current = await tx.get(metaDoc);
     const rev = current.exists() ? current.data().rev + 1 : 1;
-    const data = { ...(await build(tx)), rev, proof: await organizerProof(name, rev, org) };
+    const data = { ...(await build(tx, current)), rev, proof: await organizerProof(name, rev, org) };
     tx.set(metaDoc, data);
     return data;
   });
@@ -161,23 +161,51 @@ async function signedWrite(metaDoc, org, build) {
 
 const participantsFields = ({ people, profiles }) => ({ people, profiles, updatedAt: serverTimestamp() });
 
-// Draws against the participants list as stored now, so the result always matches the current rev.
-async function drawFields(tx, participantsDoc) {
+// A swap keeps the matches of one stored draw, so it is worked out from a list rev and a draw rev
+// ({ participantsRev, drawRev }). If another tab or device saved the list or wrote the draw since, the swap would
+// bring back an old draw (everyone's match changes), so its writes are refused, checked inside their transactions.
+export class StaleSwapError extends Error {
+  constructor(what) {
+    super(`the ${what} changed since the swap was worked out`);
+    this.code = `swap/${what}-changed`;
+  }
+}
+const revOf = (snap) => (snap.exists() ? snap.data().rev : 0);
+function checkSwapBase(base, participantsSnap, drawSnap) {
+  if (revOf(participantsSnap) !== base.participantsRev) throw new StaleSwapError('list');
+  if (revOf(drawSnap) !== base.drawRev) throw new StaleSwapError('draw');
+}
+
+// The list write of a swap (base given) is refused unless the list and the draw are still those of its base.
+const listBuild = (list, drawDoc, base, extra = {}) => async (tx, current) => {
+  if (base) checkSwapBase(base, current, await tx.get(drawDoc));
+  return { ...participantsFields(list), ...extra };
+};
+
+// Draws against the participants list as stored now, so the result always matches the current rev. A swap
+// ({ assignments, participantsRev, drawRev }) writes its assignments instead, and only onto the list and draw revs it
+// was worked out from.
+async function drawFields(tx, participantsDoc, current, swap) {
   const p = await tx.get(participantsDoc);
   if (!p.exists()) throw new Error('save the participants before drawing');
   const { people, rev } = p.data();
+  const ids = Object.keys(people);
+  if (swap) {
+    checkSwapBase(swap, p, current);
+    if (!isDerangementOf(ids, swap.assignments)) throw new StaleSwapError('list');
+  }
   return {
-    assignments: drawAssignments(Object.keys(people)), drawId: newDrawId(), participantsRev: rev,
+    assignments: swap?.assignments ?? drawAssignments(ids), drawId: newDrawId(), participantsRev: rev,
     createdAt: serverTimestamp(),
   };
 }
 
-export const writeParticipants = async (g, orgCode, list) => signedWrite(
-  metaRef(g, 'participants'), await organizerKey(orgCode), () => participantsFields(list),
+export const writeParticipants = async (g, orgCode, list, swapBase) => signedWrite(
+  metaRef(g, 'participants'), await organizerKey(orgCode), listBuild(list, metaRef(g, 'draw'), swapBase),
 );
 
-export const writeDraw = async (g, orgCode) => signedWrite(
-  metaRef(g, 'draw'), await organizerKey(orgCode), (tx) => drawFields(tx, metaRef(g, 'participants')),
+export const writeDraw = async (g, orgCode, swap) => signedWrite(
+  metaRef(g, 'draw'), await organizerKey(orgCode), (tx, current) => drawFields(tx, metaRef(g, 'participants'), current, swap),
 );
 
 const linksFields = (links) => ({ links, updatedAt: serverTimestamp() });
@@ -266,14 +294,16 @@ export const readRoomParticipants = (room) => readMeta(roomMetaRef(room.group, '
 export const readRoomDraw = (room) => readMeta(roomMetaRef(room.group, 'draw'));
 export const readRoomLinks = (room) => readMeta(roomMetaRef(room.group, 'links'));
 
-export const writeRoomParticipants = async (room, orgCode, list) => signedWrite(
+export const writeRoomParticipants = async (room, orgCode, list, swapBase) => signedWrite(
   roomMetaRef(room.group, 'participants'), await roomOrganizerKey(room.r, orgCode),
-  () => ({ ...participantsFields(list), expireAt: room.expireAt }),
+  listBuild(list, roomMetaRef(room.group, 'draw'), swapBase, { expireAt: room.expireAt }),
 );
 
-export const writeRoomDraw = async (room, orgCode) => signedWrite(
+export const writeRoomDraw = async (room, orgCode, swap) => signedWrite(
   roomMetaRef(room.group, 'draw'), await roomOrganizerKey(room.r, orgCode),
-  async (tx) => ({ ...(await drawFields(tx, roomMetaRef(room.group, 'participants'))), expireAt: room.expireAt }),
+  async (tx, current) => ({
+    ...(await drawFields(tx, roomMetaRef(room.group, 'participants'), current, swap)), expireAt: room.expireAt,
+  }),
 );
 
 export const writeRoomLinks = async (room, orgCode, links) => signedWrite(

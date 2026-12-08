@@ -6,7 +6,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { failableWrites } from './e2e-helpers.mjs';
+import { countedRandomDraws, failableWrites } from './e2e-helpers.mjs';
 import { startEnv, keysFor, organizerKey, DEV_ORGANIZER_CODE } from './rules-env.mjs';
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5500/';
@@ -82,6 +82,7 @@ const idle = (page) => page.waitForFunction(() => !document.getElementById('org-
 
 const orgContext = await browser.newContext(mobile);
 await failableWrites(orgContext, ['writeDraw']);
+await countedRandomDraws(orgContext);
 const org = await openTab(orgContext);
 await enterPasscode(org);
 await org.getByRole('heading', { name: 'Everyone' }).waitFor();
@@ -370,11 +371,12 @@ assert.equal(await reveal(member).textContent(), 'Draw not started yet.');
 await shot(member, 'stale');
 step(`removing ${memberName} saves (rev 3) but the draw fails (simulated lost connection): a clear message and "Run the draw"; members see "Draw not started yet", and ${memberName} is back to the name step`);
 
-const dialogsBefore = org.dialogs.length;
+const runDrawDialogs = org.dialogs.length;
 await org.getByRole('button', { name: 'Run the draw' }).click();
 await drawMsg(org).getByText(DRAW_DONE, { exact: true }).waitFor();
 await idle(org);
-assert.equal(org.dialogs.length, dialogsBefore, 'no warning: nobody had a current match');
+assert.equal(org.dialogs.length, runDrawDialogs + 1);
+assert.match(org.dialogs.at(-1), /replaces everyone's match/, 'a draw already exists, so it warns');
 ({ participants, draw } = await meta(org));
 assert.equal(participants.rev, 3);
 assert.equal(draw.rev, 3);
@@ -383,8 +385,9 @@ assert.equal(await drawStatus(org), `Draw done for ${Object.keys(participants.pe
 assert.equal(await org.locator('#org-draw').textContent(), 'Re-draw');
 await member.reload();
 await expectReveal(member, 'Eve', participants, draw);
-step('"Run the draw" (no warning) draws for rev 3, and Eve sees her match');
+step('"Run the draw" warns that it replaces everyone\'s match (a draw exists, though out of date), draws for rev 3, and Eve sees her match');
 
+const dialogsBefore = org.dialogs.length;
 await org.getByLabel('Organizer code').fill('');
 await org.getByRole('button', { name: 'Re-draw', exact: true }).click();
 await drawError(org).getByText('Enter the organizer code.').waitFor();
@@ -1068,6 +1071,228 @@ await signIn(member, 'Kit');
 await expectReveal(member, 'Kit', participants, draw);
 await shot(member, 'typed-only-reveal');
 step('with no profiles the organizer types the names (Enter adds, a row can be edited), and "Save list and draw" saves and draws at once; Kit sees "They haven\'t made a profile yet." for their match');
+
+// One person out and one in: "Save and swap" writes the current draw again with the new person in the old one's place.
+await asAdmin(async () => {}, { clear: true });
+const reopenTabA = async () => {
+  await tabA.evaluate(() => { location.hash = '#/'; });
+  await tabA.evaluate(() => { location.hash = '#/organizer'; });
+};
+await reopenTabA();
+await orgStatus(tabA).getByText('Type the name of everyone taking part under "Add a person", then save.').waitFor();
+const addName = async (name) => {
+  await tabA.getByLabel('Add a person').fill(name);
+  await tabA.getByLabel('Add a person').press('Enter');
+};
+const removeName = async (name) => (await row(tabA, name)).getByRole('button', { name: /^Remove person/ }).click();
+const swapButton = tabA.locator('#org-swap');
+const randomDraws = () => tabA.evaluate(() => globalThis.randomDraws ?? 0);
+for (const name of ['Ann', 'Bo', 'Cy', 'Di']) await addName(name);
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+const drawsBeforeFirst = await randomDraws();
+await tabA.getByRole('button', { name: 'Save list and draw' }).click();
+await drawMsg(tabA).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabA);
+assert.ok(await randomDraws() > drawsBeforeFirst, 'the counter sees a normal draw');
+const beforeSwap = await meta(tabA);
+assert.equal(await swapButton.isHidden(), true);
+await addName('Eve');
+assert.equal(await swapButton.isHidden(), true, 'a pure addition is not a swap');
+assert.equal(await drawStatus(tabA), 'Draw done for 4 people. You have unsaved changes: saving them re-draws everyone\'s match.');
+await removeName('Cy');
+assert.equal(await swapButton.isHidden(), false);
+assert.equal(await swapButton.textContent(), 'Save and swap in Eve for Cy');
+assert.equal(await drawStatus(tabA), 'Draw done for 4 people. You have unsaved changes: "Save and swap" keeps everyone '
+  + 'else\'s match, "Save list and re-draw" re-draws everyone\'s.');
+await (await row(tabA, 'Bo')).locator('input').fill('Bob');
+assert.equal(await swapButton.isHidden(), true, 'a swap with a rename is not offered');
+await (await row(tabA, 'Bob')).locator('input').fill('Bo');
+assert.equal(await swapButton.isHidden(), false);
+await removeName('Di');
+await addName('Fay');
+assert.equal(await swapButton.isHidden(), true, 'two out and two in is not a swap');
+assert.equal(await tabA.locator('#org-save').textContent(), 'Save list and re-draw');
+await shot(tabA, 'swap-two-for-two');
+await reopenTabA();
+await tabA.waitForFunction(() => document.querySelectorAll('#org-people input').length === 4);
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+await removeName('Cy');
+await addName('Eve');
+const SWAP_QUESTION = 'Eve takes Cy\'s place. Whoever had Cy now has Eve, and Eve gets the person Cy had. Nobody else\'s '
+  + 'match changes.';
+tabA.answer = false;
+const swapDialogs = tabA.dialogs.length;
+await swapButton.click();
+assert.deepEqual(tabA.dialogs.slice(swapDialogs), [SWAP_QUESTION]);
+assert.deepEqual(await meta(tabA), beforeSwap, 'Cancel saves nothing');
+step('"Save and swap in <New> for <Old>" shows only for one person out and one in with a current draw (not for a pure addition, a swap with a rename, or two for two); it asks in plain words, and Cancel saves nothing');
+
+tabA.answer = true;
+const drawsBeforeSwap = await randomDraws();
+await swapButton.click();
+await drawMsg(tabA).getByText('Eve took Cy\'s place. Nobody else\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(await randomDraws(), drawsBeforeSwap, 'the swap never draws at random');
+assert.deepEqual(tabA.dialogs.slice(swapDialogs), [SWAP_QUESTION, SWAP_QUESTION]);
+({ participants, draw } = await meta(tabA));
+const was = beforeSwap.participants;
+const cyId = idOf(was, 'Cy');
+const eveId = idOf(participants, 'Eve');
+const cyGiver = Object.keys(beforeSwap.draw.assignments).find((g) => beforeSwap.draw.assignments[g] === cyId);
+assert.deepEqual(Object.values(participants.people).sort(), ['Ann', 'Bo', 'Di', 'Eve']);
+assert.equal(participants.rev, was.rev + 1);
+assert.equal(draw.rev, beforeSwap.draw.rev + 1);
+assert.equal(draw.participantsRev, participants.rev);
+assert.equal(draw.assignments[cyGiver], eveId);
+assert.equal(draw.assignments[eveId], beforeSwap.draw.assignments[cyId]);
+assert.equal(Object.hasOwn(draw.assignments, cyId), false);
+assert.equal(Object.values(draw.assignments).includes(cyId), false);
+assert.equal(Object.keys(draw.assignments).filter((g) => draw.assignments[g] !== beforeSwap.draw.assignments[g]).length, 2,
+  'exactly two pairs changed');
+for (const g of Object.keys(was.people).filter((id) => ![cyId, cyGiver].includes(id))) {
+  assert.equal(draw.assignments[g], beforeSwap.draw.assignments[g], `${was.people[g]}'s match is unchanged`);
+}
+assert.equal(await drawStatus(tabA), 'Draw done for 4 people.');
+assert.equal(await swapButton.isHidden(), true);
+await shot(tabA, 'swap-done');
+await signIn(member, was.people[cyGiver]);
+assert.equal(await reveal(member).textContent(), 'Your Secret Snowflake is Eve. They haven\'t made a profile yet.');
+await signIn(member, 'Eve');
+await expectReveal(member, 'Eve', participants, draw);
+assert.equal(await reveal(member).textContent(),
+  `Your Secret Snowflake is ${was.people[beforeSwap.draw.assignments[cyId]]}. They haven't made a profile yet.`);
+for (const name of Object.values(participants.people).filter((n) => ![was.people[cyGiver], 'Eve'].includes(n))) {
+  await signIn(member, name);
+  await expectReveal(member, name, participants, draw);
+}
+step('OK saves the list and writes the draw again for the new rev without a random draw: Cy\'s giver now has Eve, Eve has the person Cy had, Cy is gone, exactly two pairs changed, the other matches are unchanged, and the draw is current for everyone');
+
+const swapOf = (assignments, oldId, newId) => Object.fromEntries(Object.entries(assignments)
+  .map(([g, r]) => [g === oldId ? newId : g, r === oldId ? newId : r]));
+const beforeFinish = { participants, draw };
+await removeName('Di');
+await addName('Gus');
+await tabA.evaluate(() => { globalThis.failWrites = { writeDraw: 1 }; });
+await swapButton.click();
+await drawError(tabA).getByText('The list is saved, but the swap did not finish').waitFor();
+await idle(tabA);
+assert.equal(await drawError(tabA).textContent(), 'The list is saved, but the swap did not finish, so nobody sees a match '
+  + 'yet. Check your connection, then tap "Finish the swap".');
+assert.equal((await meta(tabA)).draw.rev, beforeFinish.draw.rev, 'the draw was not written');
+await tabA.reload();
+await tabA.waitForFunction(() => document.querySelectorAll('#org-people input').length === 4);
+assert.equal(await drawStatus(tabA), 'The list changed after the last draw, so nobody sees a match. "Finish the swap" '
+  + 'keeps everyone else\'s match; "Run the draw" draws everyone again.');
+assert.equal(await swapButton.textContent(), 'Finish the swap: Gus in the removed person\'s place');
+await tabA.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+const drawsBeforeFinish = await randomDraws();
+const finishDialogs = tabA.dialogs.length;
+await swapButton.click();
+await drawMsg(tabA).getByText('Gus took the removed person\'s place. Nobody else\'s match changed.', { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(await randomDraws(), drawsBeforeFinish, 'finishing the swap does not draw at random');
+assert.deepEqual(tabA.dialogs.slice(finishDialogs), ['Gus takes the place of the person removed from the list. Whoever '
+  + 'had them now has Gus, and Gus gets the person they had. Nobody else\'s match changes.']);
+({ participants, draw } = await meta(tabA));
+const diId = idOf(beforeFinish.participants, 'Di');
+const gusId = idOf(participants, 'Gus');
+assert.equal(draw.participantsRev, participants.rev);
+assert.deepEqual(draw.assignments, swapOf(beforeFinish.draw.assignments, diId, gusId), 'only the two pairs touching Di changed');
+assert.equal(await drawStatus(tabA), 'Draw done for 4 people.');
+assert.equal(await swapButton.isHidden(), true);
+step('if the draw write of a swap fails after the list saved, then after a reload "Finish the swap: Gus in the removed person\'s place" asks, and writes the swap from the stored draw: only the two pairs touching Di change, with no random draw');
+
+// Two organizer tabs. A swap is tied to the list and draw this tab loaded, so it never brings back an older draw.
+const openOrganizer = async (page, people) => {
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.evaluate(() => { location.hash = '#/organizer'; });
+  await page.waitForFunction((n) => document.querySelectorAll('#org-people input').length === n, people);
+  await page.getByLabel('Organizer code').fill(DEV_ORGANIZER_CODE);
+};
+const holdDraw = (page) => page.evaluate(() => {
+  globalThis.held = null;
+  globalThis.holdWrites = { writeDraw: new Promise((resolve) => { globalThis.release = resolve; }) };
+});
+const NOT_SWAPPED_DRAW = 'Not swapped: someone else changed the draw. Reload to see the current matches.';
+const NOT_SWAPPED_LIST = 'Not swapped: someone else (another tab or device) changed the list. Reload to see the current '
+  + 'list and matches.';
+const RELOAD_STATUS = 'Someone else (another tab or device) changed the list or the draw. Reload this page to see the latest.';
+const expectSeen = async (seen) => {
+  assert.deepEqual(await meta(tabA), seen, 'the stored list and draw are what members saw');
+  for (const name of ['Ann', 'Bo']) {
+    if (!Object.values(seen.participants.people).includes(name)) continue;
+    await signIn(member, name);
+    await expectReveal(member, name, seen.participants, seen.draw);
+  }
+};
+await openOrganizer(tabA, 4);
+await openOrganizer(tabB, 4);
+await tabB.getByRole('button', { name: 'Re-draw', exact: true }).click();
+await drawMsg(tabB).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabB);
+let seen = await meta(tabB);
+await removeName('Ann');
+await addName('Hal');
+assert.equal(await swapButton.textContent(), 'Save and swap in Hal for Ann', 'this tab still has the older draw');
+await swapButton.click();
+await orgError(tabA).getByText(NOT_SWAPPED_DRAW, { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(await drawStatus(tabA), RELOAD_STATUS);
+assert.equal(await swapButton.isHidden(), true);
+await expectSeen(seen);
+step('a tab that loaded the draw before another tab re-drew: its swap is refused with "Not swapped: someone else changed the draw", nothing is written, and members keep the newer draw');
+
+await openOrganizer(tabA, 4);
+await removeName('Ann');
+await addName('Hal');
+await holdDraw(tabA);
+await swapButton.click();
+await tabA.waitForFunction(() => globalThis.held === 'writeDraw');
+await openOrganizer(tabB, 4);
+await tabB.locator('#org-draw').click();
+await drawMsg(tabB).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabB);
+seen = await meta(tabB);
+assert.ok(Object.values(seen.participants.people).includes('Hal'), 'tab A\'s list save landed');
+await tabA.evaluate(() => globalThis.release());
+await drawError(tabA).getByText(NOT_SWAPPED_DRAW, { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(await drawStatus(tabA), RELOAD_STATUS);
+assert.equal(await swapButton.isHidden(), true);
+await expectSeen(seen);
+step('another tab running the draw between a swap\'s list save and its draw write: the swap\'s draw write is refused with "Not swapped: someone else changed the draw", and the other tab\'s draw stays');
+
+await openOrganizer(tabA, 4);
+await removeName('Bo');
+await addName('Ivy');
+await holdDraw(tabA);
+await swapButton.click();
+await tabA.waitForFunction(() => globalThis.held === 'writeDraw');
+await openOrganizer(tabB, 4);
+await tabB.getByLabel('Add a person').fill('Zed');
+await tabB.getByLabel('Add a person').press('Enter');
+await tabB.locator('#org-save').click();
+await drawMsg(tabB).getByText(DRAW_DONE, { exact: true }).waitFor();
+await idle(tabB);
+seen = await meta(tabB);
+await tabA.evaluate(() => globalThis.release());
+await drawError(tabA).getByText(NOT_SWAPPED_LIST, { exact: true }).waitFor();
+await idle(tabA);
+assert.equal(await drawStatus(tabA), RELOAD_STATUS, 'it does not claim that nobody sees a match');
+assert.equal(await swapButton.isHidden(), true, 'no swap button that can never succeed');
+await expectSeen(seen);
+step('another tab saving a different list between a swap\'s two writes: "Not swapped: someone else changed the list. Reload", no swap button offered, and the other tab\'s list and draw stay');
+
+await openOrganizer(tabA, 5);
+await tabA.evaluate(() => { globalThis.failWrites = { writeDraw: 1 }; });
+await addName('Jo');
+await tabA.locator('#org-save').click();
+await drawError(tabA).getByText('The list is saved, but the draw did not run').waitFor();
+await idle(tabA);
+await removeName('Jo');
+await addName('Kim');
+assert.equal(await swapButton.isHidden(), true, 'no swap on an out-of-date draw');
+step('with the draw out of date, removing one person and adding one offers no swap');
 
 // Rules published before the participant tag refuse it; the site saves the profile without the tag, under the same id.
 await asAdmin(async (group) => {

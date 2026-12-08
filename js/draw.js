@@ -40,6 +40,15 @@ export function drawAssignments(ids) {
   return Object.fromEntries(ids.map((id, i) => [id, ids[p[i]]]));
 }
 
+// One person takes another's place in a draw: whoever gave to oldId gives to newId, and newId gives to whoever oldId
+// gave to. Every other match stays, and since newId was not in the draw nobody ends up giving to themselves.
+export function swapAssignments(assignments, oldId, newId) {
+  if (!Object.hasOwn(assignments, oldId)) throw new Error(`${oldId} is not in the draw`);
+  if (Object.hasOwn(assignments, newId)) throw new Error(`${newId} is already in the draw`);
+  const swap = (id) => (id === oldId ? newId : id);
+  return Object.fromEntries(Object.entries(assignments).map(([giver, receiver]) => [swap(giver), swap(receiver)]));
+}
+
 export function isDerangementOf(ids, assignments) {
   const keys = Object.keys(assignments);
   const values = Object.values(assignments);

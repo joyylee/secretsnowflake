@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   randomDerangement, drawAssignments, isDerangementOf, randomInt, newDrawId, organizerKey, organizerProof,
+  swapAssignments,
 } from '../js/draw.js';
 import { organizerKey as nodeOrganizerKey, proofFor as nodeProofFor } from './rules-env.mjs';
 
@@ -45,6 +46,29 @@ test('isDerangementOf: rejects self, duplicates, missing and foreign ids', () =>
   assert.ok(!isDerangementOf(ids, { a: 'b', b: 'a', c: 'a' }));
   assert.ok(!isDerangementOf(ids, { a: 'b', b: 'a' }));
   assert.ok(!isDerangementOf(ids, { a: 'b', b: 'x', c: 'a' }));
+});
+
+test('swapAssignments: the new person takes the old one\'s place on both sides; every other match stays', () => {
+  for (let n = 2; n <= 30; n++) {
+    const ids = Array.from({ length: n }, (_, i) => `p${i}`);
+    for (let trial = 0; trial < 20; trial++) {
+      const before = drawAssignments(ids);
+      const old = ids[randomInt(n)];
+      const after = swapAssignments(before, old, 'pNew');
+      const newIds = ids.map((id) => (id === old ? 'pNew' : id));
+      assert.ok(isDerangementOf(newIds, after), JSON.stringify(after));
+      const giverOfOld = ids.find((g) => before[g] === old);
+      assert.equal(after[giverOfOld], 'pNew');
+      assert.equal(after.pNew, before[old]);
+      assert.equal(old in after, false);
+      for (const g of ids.filter((id) => id !== old && id !== giverOfOld)) assert.equal(after[g], before[g], `${g} moved`);
+    }
+  }
+});
+
+test('swapAssignments: refuses an old id not in the draw and a new id already in it', () => {
+  assert.throws(() => swapAssignments({ a: 'b', b: 'a' }, 'x', 'e'), /not in the draw/);
+  assert.throws(() => swapAssignments({ a: 'b', b: 'c', c: 'a' }, 'a', 'b'), /already in the draw/);
 });
 
 // n = 4 has 9 derangements: 6 four-cycles and 3 pairs of swaps.

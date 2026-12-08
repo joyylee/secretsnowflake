@@ -6,7 +6,7 @@ import { register } from 'node:module';
 import { deleteApp, getApp } from 'firebase/app';
 import { startRoomsEnv, roomKeysFor as nodeRoomKeysFor, roomOrganizerKey as nodeRoomOrganizerKey } from './rules-env.mjs';
 import { DAY_MS } from './rooms-fixtures.mjs';
-import { isDerangementOf } from '../js/draw.js';
+import { isDerangementOf, swapAssignments } from '../js/draw.js';
 import {
   newRoomId, isRoomId, roomKeysFor, roomOrganizerKey, roomPhotoPath, ROOMS_PER_DAY,
 } from '../js/rooms.js';
@@ -83,6 +83,44 @@ test('owner enters participants and draws with the room organizer code; a wrong 
   const draw = await backend.readRoomDraw(room);
   assert.ok(isDerangementOf(['a1', 'b2', 'c3'], draw.assignments));
   assert.equal(draw.participantsRev, (await backend.readRoomParticipants(room)).rev);
+});
+
+// A swap is tied to the list and draw revs it was worked out from; a tab that is out of date must not bring back an
+// older draw, so each of its two writes is refused (and writes nothing) once either rev moved.
+test('a swap is refused, writing nothing, once the list or the draw moved past the revs it was worked out from', async () => {
+  const room = await backend.createRoom(await newKeys(), CODE);
+  const list = { people: { a1: 'Ann', b2: 'Bo', c3: 'Cy' }, profiles: {} };
+  const swapped = { people: { a1: 'Ann', b2: 'Bo', e4: 'Eve' }, profiles: {} };
+  const stale = (code) => (err) => err instanceof backend.StaleSwapError && err.code === code;
+  const state = async () => ({ list: await backend.readRoomParticipants(room), draw: await backend.readRoomDraw(room) });
+  await backend.writeRoomParticipants(room, CODE, list);
+  await backend.writeRoomDraw(room, CODE);
+  const loaded = await state();
+  await backend.writeRoomDraw(room, CODE);
+  let now = await state();
+  await assert.rejects(backend.writeRoomParticipants(room, CODE, swapped, { participantsRev: 1, drawRev: loaded.draw.rev }),
+    stale('swap/draw-changed'));
+  assert.deepEqual(await state(), now, 'a tab that loaded the older draw saves nothing');
+
+  await backend.writeRoomParticipants(room, CODE, swapped, { participantsRev: 1, drawRev: now.draw.rev });
+  const swap = { assignments: swapAssignments(now.draw.assignments, 'c3', 'e4'), participantsRev: 2, drawRev: now.draw.rev };
+  await backend.writeRoomDraw(room, CODE);
+  now = await state();
+  await assert.rejects(backend.writeRoomDraw(room, CODE, swap), stale('swap/draw-changed'));
+  assert.deepEqual(await state(), now, 'a draw written between the two writes stays');
+  await backend.writeRoomParticipants(room, CODE, list);
+  now = await state();
+  await assert.rejects(backend.writeRoomDraw(room, CODE, { ...swap, drawRev: now.draw.rev }), stale('swap/list-changed'));
+  assert.deepEqual(await state(), now, 'a list saved between the two writes stays');
+
+  await backend.writeRoomDraw(room, CODE);
+  const base = await state();
+  await backend.writeRoomParticipants(room, CODE, swapped, { participantsRev: base.list.rev, drawRev: base.draw.rev });
+  const assignments = swapAssignments(base.draw.assignments, 'c3', 'e4');
+  await backend.writeRoomDraw(room, CODE, { assignments, participantsRev: base.list.rev + 1, drawRev: base.draw.rev });
+  const done = await state();
+  assert.deepEqual(done.draw.assignments, assignments);
+  assert.equal(done.draw.participantsRev, done.list.rev);
 });
 
 test('daily cap: the 26th room of the UTC day gets RoomsCapError and writes nothing', async () => {
